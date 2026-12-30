@@ -1,16 +1,19 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Columns2,
   Download,
+  Eye,
   FileJson,
   History,
   KeyRound,
   Layers,
+  Loader2,
   MessageSquareCode,
   Monitor,
   Palette,
   Redo2,
+  RotateCcw,
   Send,
   ShieldCheck,
   Sliders,
@@ -22,8 +25,12 @@ import {
 import { PRESET_WORKS } from './data/presets';
 import { analyzeWorkJson, buildInitialUISpec } from './engine/analyzer';
 import { exportStandaloneHtml } from './engine/exporter';
-import { executeAgentPatch } from './engine/llmBridge';
-import { applyThemeSwitch } from './engine/patchEngine';
+import {
+  analyzeAndDesignWork,
+  executeAgentPatch,
+  hasActiveLlmEndpoint,
+} from './engine/llmBridge';
+import { applyThemeSwitch, revertSinglePatchStep } from './engine/patchEngine';
 import { getThemeById, THEME_LIBRARY } from './engine/themes';
 import { GameStage } from './components/GameStage';
 import { LlmSettingsModal } from './components/LlmSettingsModal';
@@ -42,23 +49,11 @@ const SLOT_LABELS: Record<SlotKey, string> = {
   layout: '整体布局',
   'slots.header': '顶部标题栏',
   'slots.statusPanel': '状态栏',
+  'slots.gameplayModule': '专属玩法模块',
   'slots.sideWidgets': '侧边档案栏',
   'slots.dialogueStage': '主对话舞台',
   'slots.actionBar': '底部交互区',
 };
-
-const QUICK_EDIT_PROMPTS = [
-  '把状态栏移到左侧边栏',
-  '把标题改成金色',
-  '把对话字体改成 17px',
-  '把状态栏改成环形仪表盘',
-  '把发送按钮改成「落子破局」',
-  '隐藏顶部装饰纹样',
-  '把快捷选项改成单列竖排',
-  '把气泡圆角改成 20px',
-  '切换到人物关系页',
-  '恢复顶部状态栏布局',
-];
 
 function formatTime(): string {
   return new Date().toTimeString().slice(0, 8);
@@ -72,24 +67,45 @@ function initFromJson(rawJson: string): {
   if (!res.ok) {
     throw new Error(res.error);
   }
-  const theme = getThemeById(res.analysis.recommendedThemeIds[0]);
+  const theme = res.analysis.recommendedThemes[0] ?? getThemeById(res.analysis.recommendedThemeIds[0]);
   return {
     analysis: res.analysis,
     spec: buildInitialUISpec(res.analysis, theme),
   };
 }
 
+function isWarmGoldColor(hex: string): boolean {
+  const h = hex.toLowerCase();
+  return h.includes('d4af') || h.includes('eab3') || h.includes('f59e') || h.includes('fbbf');
+}
+
+const DEFAULT_PROXY_URL =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_LLM_PROXY_URL ?? '';
+
 export default function App() {
   const initialJson = JSON.stringify(PRESET_WORKS[0].json, null, 2);
   const boot = useMemo(() => initFromJson(initialJson), []);
 
+  // Track real browser width so directly resizing Chrome DevTools to 390x844 works flawlessly!
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  );
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isNarrowViewport = windowWidth <= 860;
+
   const [leftTab, setLeftTab] = useState<'work' | 'agent' | 'history'>('work');
+  const [mobileScreen, setMobileScreen] = useState<'preview' | 'work' | 'agent' | 'history' | 'stress'>('preview');
   const [jsonInput, setJsonInput] = useState(initialJson);
   const [jsonError, setJsonError] = useState('');
   const [analysis, setAnalysis] = useState<WorkAnalysis>(boot.analysis);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [showAllThemes, setShowAllThemes] = useState(false);
 
-  // History stack for precise Undo / Redo (Step 7)
+  // History stack for LIFO Undo/Redo + Selective Single-Step Revert (Step 7)
   const [history, setHistory] = useState<HistoryNode[]>([
     {
       id: 'init_0',
@@ -111,6 +127,7 @@ export default function App() {
   const [showLlmModal, setShowLlmModal] = useState(false);
   const [llmConfig, setLlmConfig] = useState<LlmConfig>({
     enabled: false,
+    proxyUrl: DEFAULT_PROXY_URL,
     baseUrl: 'https://api.deepseek.com/v1',
     apiKey: '',
     model: 'deepseek-chat',
@@ -123,11 +140,32 @@ export default function App() {
     {
       id: 'welcome',
       role: 'agent',
-      text: `已完成《${boot.analysis.title}》世界观与玩法分析（${boot.analysis.genreLabel}），并生成初始界面。\n你可以直接在下方发出局部修改指令（例如「把标题改成金色」「把状态栏移到左侧边栏」「把对话字体改成 17px」），系统采用槽位隔离补丁架构，每次仅修改目标槽位并输出哈希一致性审计。`,
+      text: `已完成《${boot.analysis.title}》世界观与玩法拆解（${boot.analysis.genreLabel}），已生成专属玩法模块与初始界面。\n你可以直接发出局部修改指令（支持否定句如「不要顶部装饰纹样」「不要分段条，换回普通进度条」），系统采用 8 槽位隔离补丁架构，每次仅改动目标槽位并输出哈希审计，且支持历史时间线中「仅撤回任意单步」。`,
     },
   ]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Dynamic quick edit chips — automatically picks a contrasting title color (never gold -> gold!)
+  const quickEditPrompts = useMemo(() => {
+    const activeTitleColor = currentSpec.slots.header.titleColor || currentSpec.theme.palette.accent;
+    const titleColorPrompt = isWarmGoldColor(activeTitleColor)
+      ? '把标题改成绯红色'
+      : '把标题改成鎏金色';
+    return [
+      '把状态栏移到左侧边栏',
+      titleColorPrompt,
+      '把对话字体改成 17px',
+      '不要分段条，换回普通进度条',
+      '不要顶部装饰纹样',
+      '把发送按钮改成「破局落子」',
+      '把快捷选项改成单列竖排',
+      '隐藏专属玩法模块',
+      '把气泡圆角改成 20px',
+      '切换到人物关系页',
+      '恢复顶部状态栏布局',
+    ];
+  }, [currentSpec.slots.header.titleColor, currentSpec.theme.palette.accent]);
 
   const pushHistory = (nextSpec: UISpec, label: string, audit?: PatchAudit) => {
     const truncated = history.slice(0, historyIdx + 1);
@@ -143,16 +181,18 @@ export default function App() {
     setHistoryIdx(nextHist.length - 1);
   };
 
-  // Step 1 & Step 9: Analyze any preset or arbitrary unseen JSON
-  const handleAnalyzeJson = (rawText = jsonInput) => {
-    const res = analyzeWorkJson(rawText);
+  // Step 1 & Step 9: Analyze any preset or arbitrary unseen JSON (LLM Design Engine + 12-Domain Procedural Engine)
+  const handleAnalyzeJson = async (rawText = jsonInput) => {
+    setIsAnalyzing(true);
+    const res = await analyzeAndDesignWork(rawText, llmConfig);
+    setIsAnalyzing(false);
     if (!res.ok) {
       setJsonError(res.error);
       return;
     }
     setJsonError('');
     setAnalysis(res.analysis);
-    const theme = getThemeById(res.analysis.recommendedThemeIds[0]);
+    const theme = res.analysis.recommendedThemes[0] ?? getThemeById(res.analysis.recommendedThemeIds[0]);
     const spec = buildInitialUISpec(res.analysis, theme);
     const initNode: HistoryNode = {
       id: `init_${Date.now()}`,
@@ -162,11 +202,15 @@ export default function App() {
     };
     setHistory([initNode]);
     setHistoryIdx(0);
+    setShowAllThemes(false);
+    if (isNarrowViewport) setMobileScreen('preview');
     setMessages([
       {
         id: `sys_${Date.now()}`,
         role: 'agent',
-        text: `已解析作品《${res.analysis.title}》（识别题材：${res.analysis.genreLabel}，共提取 ${res.analysis.stats.length} 项核心状态、${res.analysis.inventory.length} 件物品、${res.analysis.npcs.length} 位人物），推荐 3 套专属主题方向并已生成首选界面。`,
+        text: `已解析作品《${res.analysis.title}》（识别题材：${res.analysis.genreLabel}，引擎：${
+          res.analysis.analysisEngine === 'llm-design-engine' ? 'LLM 原创设计引擎' : '12 题材动态拆解引擎'
+        }），已生成专属玩法模块「${res.analysis.gameplayModule.title}」、${res.analysis.stats.length} 项核心状态与 3 套定制主题方向。`,
       },
     ]);
   };
@@ -174,7 +218,7 @@ export default function App() {
   const handleLoadPreset = (presetIdx: number) => {
     const formatted = JSON.stringify(PRESET_WORKS[presetIdx].json, null, 2);
     setJsonInput(formatted);
-    handleAnalyzeJson(formatted);
+    void handleAnalyzeJson(formatted);
   };
 
   const handleUploadFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -184,7 +228,7 @@ export default function App() {
     reader.onload = () => {
       const text = String(reader.result ?? '');
       setJsonInput(text);
-      handleAnalyzeJson(text);
+      void handleAnalyzeJson(text);
     };
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
@@ -192,7 +236,7 @@ export default function App() {
 
   // Step 3: Switch complete theme direction
   const handleSelectTheme = (themeId: string) => {
-    const theme = getThemeById(themeId);
+    const theme = getThemeById(themeId, analysis.recommendedThemes);
     const { nextSpec, audit } = applyThemeSwitch(currentSpec, theme);
     pushHistory(nextSpec, `切换主题 · ${theme.name.split('·')[0].trim()}`, audit);
     setMessages((prev) => [
@@ -221,7 +265,12 @@ export default function App() {
     };
     setMessages((prev) => [...prev, userMsg]);
 
-    const { nextSpec, audit } = await executeAgentPatch(currentSpec, instruction, llmConfig);
+    const { nextSpec, audit } = await executeAgentPatch(
+      currentSpec,
+      instruction,
+      llmConfig,
+      analysis.recommendedThemes,
+    );
     if (audit.operations.length > 0) {
       const shortSlot =
         audit.modifiedSlots.length === 1
@@ -242,7 +291,7 @@ export default function App() {
     setIsPatching(false);
   };
 
-  // Step 7: Undo / Redo
+  // Step 7: Standard LIFO Undo/Redo + Selective Single-Step Revert!
   const canUndo = historyIdx > 0;
   const canRedo = historyIdx < history.length - 1;
   const handleUndo = () => {
@@ -252,7 +301,34 @@ export default function App() {
     if (canRedo) setHistoryIdx(historyIdx + 1);
   };
 
-  // Step 4: Live state bar stress testing (directly updates statusPanel slot data)
+  const handleRevertSingleStep = (targetIdx: number) => {
+    const res = revertSinglePatchStep(currentSpec, history, targetIdx);
+    if (!res) return;
+    const truncated = history
+      .slice(0, historyIdx + 1)
+      .map((n, i) => (i === targetIdx ? { ...n, reverted: true } : n));
+    const node: HistoryNode = {
+      id: `rev_${Date.now()}`,
+      label: `独立撤回步 #${targetIdx + 1}`,
+      timestamp: formatTime(),
+      spec: res.nextSpec,
+      audit: res.audit,
+    };
+    const nextHist = [...truncated, node];
+    setHistory(nextHist);
+    setHistoryIdx(nextHist.length - 1);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `rev_m_${Date.now()}`,
+        role: 'agent',
+        text: res.audit.explanation,
+        audit: res.audit,
+      },
+    ]);
+  };
+
+  // Step 4: Live state bar stress testing
   const handleUpdateStat = (statId: string, value: number) => {
     const nextStats = currentSpec.slots.statusPanel.stats.map((s) =>
       s.id === statId ? { ...s, value } : s,
@@ -281,12 +357,12 @@ export default function App() {
         ...currentSpec.slots,
         header: {
           ...currentSpec.slots.header,
-          location: '九霄太虚无尽星海·第九重天外天秘境深渊入口（超长地名防溢出压测）',
+          location: '超长地名溢出极限防破版测试·第九重天外天深渊体育馆御膳房总坛',
         },
         statusPanel: {
           ...currentSpec.slots.statusPanel,
           stats: stressedStats,
-          statusTags: ['极度危急', '数值溢出压测', '超长状态标签测试文本', '雷劫锁定', '灵脉枯竭'],
+          statusTags: ['极度危急', '数值溢出压测', '超长状态标签测试文本', '状态锁定', '满载警报'],
         },
       },
     };
@@ -313,7 +389,7 @@ export default function App() {
     pushHistory(updated, '恢复初始状态数值');
   };
 
-  // Playable interactive dialogue simulation inside generated UI
+  // Playable interactive dialogue simulation
   const handlePlayerAction = (text: string) => {
     const turn = currentSpec.slots.dialogueStage.entries.length + 1;
     const primaryNpc = currentSpec.slots.sideWidgets.npcs[0];
@@ -330,7 +406,7 @@ export default function App() {
     );
 
     const npcReply = primaryNpc
-      ? `「你选择了『${text.slice(0, 26)}』……局势随之产生了微妙偏转，状态栏与线索记录已同步更新。」`
+      ? `「你选择了『${text.slice(0, 26)}』……局势随之产生变化，状态面板与专属玩法模块已同步更新。」`
       : `行动「${text.slice(0, 26)}」已执行，环境与状态数值产生连锁变化。`;
 
     const nextEntries = [
@@ -352,7 +428,7 @@ export default function App() {
         timestamp: `回合 ${turn + 1}`,
         statDelta: [
           firstStat ? `${firstStat.label} ${delta}` : '剧情推进',
-          secondStat ? `${secondStat.label} +5` : '因果 +1',
+          secondStat ? `${secondStat.label} +5` : '进度 +1',
         ],
       },
     ];
@@ -390,23 +466,524 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const recommendedThemes = analysis.recommendedThemeIds.map((id) => getThemeById(id));
-  const displayedThemes = showAllThemes ? THEME_LIBRARY : recommendedThemes;
+  const recommendedThemes = analysis.recommendedThemes;
+  const allUniqueThemes = useMemo(() => {
+    const seen = new Set(recommendedThemes.map((t) => t.id));
+    return [...recommendedThemes, ...THEME_LIBRARY.filter((t) => !seen.has(t.id))];
+  }, [recommendedThemes]);
+  const displayedThemes = showAllThemes ? allUniqueThemes : recommendedThemes;
   const activeModifiedSlots = highlightModified ? (currentNode.audit?.modifiedSlots ?? []) : [];
+  const llmActive = hasActiveLlmEndpoint(llmConfig);
 
+  // ---- REUSABLE STUDIO PANELS (shared between Desktop Sidebar & Native 390x844 Mobile Screens) ----
+  const workPanelContent = (
+    <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div>
+        <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--studio-muted)', marginBottom: 7 }}>
+          内置不同题材样例（点击切换，也可下方粘贴任意全新题材）
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {PRESET_WORKS.map((pw, idx) => {
+            const active =
+              analysis.title ===
+              (pw.json.data ? (pw.json.data as Record<string, string>).name : (pw.json.title as string));
+            return (
+              <button
+                key={pw.id}
+                className={`studio-btn ${active ? 'active' : ''}`}
+                style={{ justifyContent: 'space-between', width: '100%', padding: '8px 10px' }}
+                onClick={() => handleLoadPreset(idx)}
+              >
+                <span style={{ fontWeight: 600 }}>{pw.label}</span>
+                <span style={{ fontSize: 10.5, color: 'var(--studio-accent-2)' }}>{pw.genreBadge}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--studio-muted)' }}>
+            输入任意作品 JSON（排球/宫斗/食堂/酒馆 v2 均可）
+          </span>
+          <button
+            className="studio-btn"
+            style={{ padding: '3px 8px', fontSize: 11 }}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={11} />
+            导入
+          </button>
+          <input ref={fileInputRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleUploadFile} />
+        </div>
+        <textarea
+          value={jsonInput}
+          onChange={(e) => setJsonInput(e.target.value)}
+          style={{
+            width: '100%',
+            height: 122,
+            padding: 10,
+            borderRadius: 8,
+            border: '1px solid var(--studio-border)',
+            background: 'var(--studio-bg)',
+            color: '#cbd5e1',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 11,
+            lineHeight: 1.45,
+            resize: 'vertical',
+            outline: 'none',
+          }}
+        />
+        {jsonError && (
+          <div style={{ marginTop: 5, fontSize: 11.5, color: 'var(--studio-red)' }}>{jsonError}</div>
+        )}
+        <button
+          className="studio-btn primary"
+          style={{ width: '100%', marginTop: 7, padding: '8px 12px' }}
+          disabled={isAnalyzing}
+          onClick={() => void handleAnalyzeJson(jsonInput)}
+        >
+          {isAnalyzing ? <Loader2 size={13} className="crit-pulse" /> : <Sparkles size={13} />}
+          {isAnalyzing ? '正在分析玩法并生成定制主题...' : '解析作品 JSON 并生成主题方向'}
+        </button>
+      </div>
+
+      {/* Worldview & Gameplay Module Summary */}
+      <div
+        style={{
+          padding: 11,
+          borderRadius: 10,
+          background: 'var(--studio-panel-2)',
+          border: '1px solid var(--studio-border)',
+          fontSize: 12,
+          lineHeight: 1.55,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5, gap: 6 }}>
+          <strong style={{ color: '#a78bfa' }}>Agent 世界观与玩法拆解</strong>
+          <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>
+            {analysis.genreLabel}
+          </span>
+        </div>
+        <div style={{ color: 'var(--studio-muted)', fontSize: 11.5 }}>{analysis.worldviewSummary}</div>
+        <div style={{ marginTop: 6, fontSize: 11, color: '#34d399', fontFamily: 'var(--font-mono)' }}>
+          ▸ 专属模块：{analysis.gameplayModule.title}
+        </div>
+        <div style={{ marginTop: 7, display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 10.5, fontFamily: 'var(--font-mono)' }}>
+          <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>状态 {analysis.stats.length}</span>
+          <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>物品 {analysis.inventory.length}</span>
+          <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>人物 {analysis.npcs.length}</span>
+          <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>
+            {analysis.analysisEngine === 'llm-design-engine' ? 'LLM 生成' : '动态拆解'}
+          </span>
+        </div>
+      </div>
+
+      {/* Theme Directions Picker */}
+      <div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700 }}>
+            <Palette size={13} color="#a78bfa" />
+            {showAllThemes ? `全部 ${allUniqueThemes.length} 套主题库` : '为本作品定制的 3 套主题方向'}
+          </span>
+          <button
+            onClick={() => setShowAllThemes((v) => !v)}
+            style={{ background: 'transparent', border: 'none', color: '#38bdf8', fontSize: 11, cursor: 'pointer' }}
+          >
+            {showAllThemes ? '仅看推荐 3 套' : '展开全部主题'}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {displayedThemes.map((t) => {
+            const selected = currentSpec.theme.id === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => handleSelectTheme(t.id)}
+                style={{
+                  textAlign: 'left',
+                  padding: 10,
+                  borderRadius: 10,
+                  border: `1px solid ${selected ? '#a78bfa' : 'var(--studio-border)'}`,
+                  background: selected ? 'rgba(139, 92, 246, 0.14)' : 'var(--studio-panel-2)',
+                  color: 'var(--studio-text)',
+                  cursor: 'pointer',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <strong style={{ fontSize: 12.5 }}>
+                    {t.name}
+                    {t.isProcedural && (
+                      <span style={{ marginLeft: 5, fontSize: 9.5, color: '#34d399', fontFamily: 'var(--font-mono)' }}>
+                        定制生成
+                      </span>
+                    )}
+                  </strong>
+                  <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                    {[t.palette.bg, t.palette.accent, t.palette.accentSecondary].map((c, i) => (
+                      <span
+                        key={i}
+                        style={{
+                          width: 12,
+                          height: 12,
+                          borderRadius: '50%',
+                          background: c,
+                          border: '1px solid rgba(255,255,255,0.28)',
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div style={{ fontSize: 11, color: '#38bdf8', marginTop: 2 }}>{t.subtitle}</div>
+                <div style={{ fontSize: 11, color: 'var(--studio-muted)', marginTop: 3, lineHeight: 1.4 }}>
+                  {t.tagline}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
+  const agentPanelContent = (
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      <div
+        style={{
+          padding: '8px 10px',
+          borderBottom: '1px solid var(--studio-border)',
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 5,
+          background: 'rgba(22, 28, 44, 0.5)',
+        }}
+      >
+        {quickEditPrompts.map((q) => (
+          <button
+            key={q}
+            onClick={() => void handleSendAgentInstruction(q)}
+            style={{
+              fontSize: 11,
+              padding: '3px 8px',
+              borderRadius: 999,
+              border: '1px solid var(--studio-border)',
+              background: 'var(--studio-bg)',
+              color: '#cbd5e1',
+              cursor: 'pointer',
+            }}
+          >
+            {q}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            style={{
+              alignSelf: m.role === 'user' ? 'flex-end' : 'stretch',
+              maxWidth: m.role === 'user' ? '88%' : '100%',
+              padding: '9px 11px',
+              borderRadius: 10,
+              background: m.role === 'user' ? 'rgba(124, 58, 237, 0.25)' : 'var(--studio-panel-2)',
+              border: `1px solid ${m.role === 'user' ? 'rgba(167, 139, 250, 0.45)' : 'var(--studio-border)'}`,
+              fontSize: 12,
+              lineHeight: 1.55,
+              whiteSpace: 'pre-wrap',
+            }}
+          >
+            <div>{m.text}</div>
+
+            {m.audit && m.audit.operations.length > 0 && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: 8,
+                  borderRadius: 8,
+                  background: 'var(--studio-bg)',
+                  border: '1px solid var(--studio-border)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 10.5,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#34d399', marginBottom: 5, gap: 6 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <CheckCircle2 size={12} />
+                    仅改动 {m.audit.modifiedSlots.length} 个槽位 · 其余 {m.audit.untouchedSlots.length} 个零变化
+                  </span>
+                  <span style={{ color: 'var(--studio-muted)' }}>{m.audit.engine}</span>
+                </div>
+                {m.audit.operations.map((op, i) => (
+                  <div key={i} style={{ color: '#38bdf8', marginBottom: 2 }}>
+                    ▸ [{SLOT_LABELS[op.slot]}] {op.summary}
+                  </div>
+                ))}
+                <div style={{ marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {m.audit.untouchedSlots.map((s) => (
+                    <span
+                      key={s}
+                      style={{
+                        padding: '1px 5px',
+                        borderRadius: 4,
+                        background: 'rgba(16, 185, 129, 0.08)',
+                        color: '#8a97b2',
+                        border: '1px solid rgba(16, 185, 129, 0.2)',
+                      }}
+                      title={`Hash 保持不变: ${m.audit!.slotHashesAfter[s]}`}
+                    >
+                      ✓ {SLOT_LABELS[s]} #{m.audit!.slotHashesAfter[s].slice(0, 4)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div
+        style={{
+          padding: 10,
+          borderTop: '1px solid var(--studio-border)',
+          display: 'flex',
+          gap: 6,
+        }}
+      >
+        <input
+          value={chatInput}
+          onChange={(e) => setChatInput(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void handleSendAgentInstruction()}
+          placeholder="输入局部修改，支持否定句如：不要圆角 / 别用金色改成冰蓝..."
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: '8px 10px',
+            borderRadius: 8,
+            border: '1px solid var(--studio-border)',
+            background: 'var(--studio-bg)',
+            color: 'var(--studio-text)',
+            fontSize: 12.5,
+            outline: 'none',
+          }}
+        />
+        <button
+          className="studio-btn primary"
+          disabled={isPatching}
+          onClick={() => void handleSendAgentInstruction()}
+        >
+          <Send size={13} />
+        </button>
+      </div>
+    </div>
+  );
+
+  const historyPanelContent = (
+    <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 7 }}>
+      <div style={{ fontSize: 11.5, color: 'var(--studio-muted)', lineHeight: 1.5, marginBottom: 4 }}>
+        支持<strong>按时间线顺序撤回</strong>，更支持对历史中<strong>任意中间单步点击「仅撤回此步」</strong>（保留后续其他局部修改不变）：
+      </div>
+      {history.map((node, idx) => {
+        const isCur = idx === historyIdx;
+        const canSelectiveRevert =
+          idx > 0 && idx <= historyIdx && Boolean(node.audit?.operations.length) && !node.reverted && node.audit?.engine !== 'selective-revert';
+        return (
+          <div
+            key={node.id}
+            style={{
+              padding: '9px 11px',
+              borderRadius: 9,
+              border: `1px solid ${isCur ? '#a78bfa' : 'var(--studio-border)'}`,
+              background: isCur ? 'rgba(139, 92, 246, 0.16)' : 'var(--studio-panel-2)',
+              opacity: idx > historyIdx ? 0.52 : 1,
+            }}
+          >
+            <div
+              onClick={() => setHistoryIdx(idx)}
+              style={{ cursor: 'pointer' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontFamily: 'var(--font-mono)', color: isCur ? '#a78bfa' : 'var(--studio-muted)' }}>
+                <span>#{idx + 1} {isCur ? '● 当前状态' : node.reverted ? '↺ 已独立撤回' : ''}</span>
+                <span>{node.timestamp}</span>
+              </div>
+              <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: 3, textDecoration: node.reverted ? 'line-through' : 'none' }}>
+                {node.label}
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 5, gap: 6 }}>
+              <span style={{ fontSize: 10.5, color: '#34d399', fontFamily: 'var(--font-mono)' }}>
+                {node.audit ? `改动：${node.audit.modifiedSlots.map((s) => SLOT_LABELS[s]).join(', ') || '无'}` : '初始基准'}
+              </span>
+              {canSelectiveRevert && (
+                <button
+                  className="studio-btn"
+                  style={{ padding: '2px 7px', fontSize: 10.5 }}
+                  onClick={() => handleRevertSingleStep(idx)}
+                  title="仅撤回这一步的修改，保留后续其他槽位的所有修改"
+                >
+                  <RotateCcw size={11} />
+                  仅撤回此步
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  // ================= NATIVE MOBILE LAYOUT (when actual browser viewport <= 860px, e.g. 390x844) =================
+  if (isNarrowViewport) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', width: '100%', overflow: 'hidden' }}>
+        <header
+          style={{
+            height: 46,
+            padding: '0 10px',
+            background: 'var(--studio-panel)',
+            borderBottom: '1px solid var(--studio-border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <div
+              style={{
+                width: 26,
+                height: 26,
+                borderRadius: 7,
+                background: 'linear-gradient(135deg, #8b5cf6, #38bdf8)',
+                display: 'grid',
+                placeItems: 'center',
+                fontWeight: 800,
+                fontSize: 11.5,
+                color: '#fff',
+                flexShrink: 0,
+              }}
+            >
+              LC
+            </div>
+            <span style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              LoreCraft
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <button className="studio-btn" style={{ padding: '4px 7px' }} onClick={handleUndo} disabled={!canUndo} title="撤回">
+              <Undo2 size={13} />
+            </button>
+            <button className="studio-btn" style={{ padding: '4px 7px' }} onClick={handleRedo} disabled={!canRedo} title="重做">
+              <Redo2 size={13} />
+            </button>
+            <button className="studio-btn" style={{ padding: '4px 7px' }} onClick={() => setShowLlmModal(true)} title="API">
+              <KeyRound size={13} />
+            </button>
+            <button className="studio-btn primary" style={{ padding: '4px 8px', fontSize: 11 }} onClick={handleExportHtml}>
+              <Download size={12} />
+              导出
+            </button>
+          </div>
+        </header>
+
+        <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          {mobileScreen === 'preview' && (
+            <GameStage
+              spec={currentSpec}
+              isMobile={true}
+              highlightSlots={activeModifiedSlots}
+              onPlayerAction={handlePlayerAction}
+              onChangeSideTab={handleChangeSideTab}
+            />
+          )}
+          {mobileScreen === 'work' && workPanelContent}
+          {mobileScreen === 'agent' && agentPanelContent}
+          {mobileScreen === 'history' && historyPanelContent}
+          {mobileScreen === 'stress' && (
+            <StateTesterDrawer
+              spec={currentSpec}
+              docked={false}
+              onUpdateStat={handleUpdateStat}
+              onStressTest={handleStressTest}
+              onResetValues={handleResetValues}
+              onClose={() => setMobileScreen('preview')}
+            />
+          )}
+        </div>
+
+        <nav
+          style={{
+            height: 54,
+            background: 'var(--studio-panel)',
+            borderTop: '1px solid var(--studio-border)',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(5, 1fr)',
+            flexShrink: 0,
+          }}
+        >
+          {(
+            [
+              ['preview', '预览', Eye],
+              ['work', '作品', FileJson],
+              ['agent', '修改', MessageSquareCode],
+              ['history', `历史${history.length}`, History],
+              ['stress', '压测', Sliders],
+            ] as const
+          ).map(([key, label, Icon]) => {
+            const active = mobileScreen === key;
+            return (
+              <button
+                key={key}
+                onClick={() => setMobileScreen(key)}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: active ? '#a78bfa' : 'var(--studio-muted)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 3,
+                  fontSize: 10.5,
+                  fontWeight: active ? 700 : 500,
+                  cursor: 'pointer',
+                }}
+              >
+                <Icon size={16} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {showLlmModal && (
+          <LlmSettingsModal
+            config={llmConfig}
+            onChange={setLlmConfig}
+            onClose={() => setShowLlmModal(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // ================= FULL DESKTOP STUDIO LAYOUT =================
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
-      {/* ================= TOP STUDIO TOOLBAR ================= */}
       <header
         style={{
           height: 52,
-          padding: '0 16px',
+          padding: '0 14px',
           background: 'var(--studio-panel)',
           borderBottom: '1px solid var(--studio-border)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 12,
+          gap: 10,
           flexShrink: 0,
         }}
       >
@@ -442,13 +1019,12 @@ export default function App() {
                   border: '1px solid rgba(16, 185, 129, 0.35)',
                 }}
               >
-                槽位隔离局部补丁引擎
+                8 槽位隔离 · 全题材动态引擎
               </span>
             </div>
           </div>
         </div>
 
-        {/* Center: Viewport Switcher (Desktop / 390x844 Mobile / Before-After Compare) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
             className={`studio-btn ${viewportMode === 'desktop' ? 'active' : ''}`}
@@ -475,7 +1051,6 @@ export default function App() {
           </button>
         </div>
 
-        {/* Right: Undo/Redo, Stress Test, Highlight, LLM, Export */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button className="studio-btn" onClick={handleUndo} disabled={!canUndo} title="撤回上一步修改">
             <Undo2 size={13} />
@@ -512,7 +1087,7 @@ export default function App() {
           </button>
           <button className="studio-btn" onClick={() => setShowLlmModal(true)}>
             <KeyRound size={13} />
-            {llmConfig.enabled && llmConfig.apiKey ? 'LLM 已接' : 'API'}
+            {llmActive ? (llmConfig.proxyUrl ? '代理已连' : 'LLM 已接') : 'API'}
           </button>
           <button className="studio-btn primary" onClick={handleExportHtml}>
             <Download size={13} />
@@ -521,12 +1096,11 @@ export default function App() {
         </div>
       </header>
 
-      {/* ================= MAIN WORKSPACE ================= */}
-      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative', overflow: 'hidden' }}>
         {/* LEFT AGENT & CONFIG PANEL */}
         <aside
           style={{
-            width: 390,
+            width: 376,
             flexShrink: 0,
             background: 'var(--studio-panel)',
             borderRight: '1px solid var(--studio-border)',
@@ -535,7 +1109,6 @@ export default function App() {
             minHeight: 0,
           }}
         >
-          {/* Left Panel Tabs */}
           <div
             style={{
               display: 'grid',
@@ -569,339 +1142,12 @@ export default function App() {
             </button>
           </div>
 
-          {/* TAB 1: WORK JSON & THEME DIRECTIONS */}
-          {leftTab === 'work' && (
-            <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* Built-in Showcase Works */}
-              <div>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--studio-muted)', marginBottom: 7 }}>
-                  内置不同题材作品样例（点击切换测试）
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {PRESET_WORKS.map((pw, idx) => {
-                    const active = analysis.title === (pw.json.data ? (pw.json.data as Record<string, string>).name : (pw.json.title as string));
-                    return (
-                      <button
-                        key={pw.id}
-                        className={`studio-btn ${active ? 'active' : ''}`}
-                        style={{ justifyContent: 'space-between', width: '100%', padding: '8px 10px' }}
-                        onClick={() => handleLoadPreset(idx)}
-                      >
-                        <span style={{ fontWeight: 600 }}>{pw.label}</span>
-                        <span style={{ fontSize: 10.5, color: 'var(--studio-accent-2)' }}>{pw.genreBadge}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Arbitrary JSON Editor + Upload */}
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--studio-muted)' }}>
-                    输入任意作品 JSON（支持酒馆 v2 / 自定义 RPG）
-                  </span>
-                  <button className="studio-btn" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => fileInputRef.current?.click()}>
-                    <Upload size={11} />
-                    导入文件
-                  </button>
-                  <input ref={fileInputRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={handleUploadFile} />
-                </div>
-                <textarea
-                  value={jsonInput}
-                  onChange={(e) => setJsonInput(e.target.value)}
-                  style={{
-                    width: '100%',
-                    height: 130,
-                    padding: 10,
-                    borderRadius: 8,
-                    border: '1px solid var(--studio-border)',
-                    background: 'var(--studio-bg)',
-                    color: '#cbd5e1',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 11,
-                    lineHeight: 1.45,
-                    resize: 'vertical',
-                    outline: 'none',
-                  }}
-                />
-                {jsonError && (
-                  <div style={{ marginTop: 5, fontSize: 11.5, color: 'var(--studio-red)' }}>{jsonError}</div>
-                )}
-                <button
-                  className="studio-btn primary"
-                  style={{ width: '100%', marginTop: 7, padding: '8px 12px' }}
-                  onClick={() => handleAnalyzeJson(jsonInput)}
-                >
-                  <Sparkles size={13} />
-                  解析作品 JSON 并生成主题方向
-                </button>
-              </div>
-
-              {/* Worldview Analysis Summary Card */}
-              <div
-                style={{
-                  padding: 11,
-                  borderRadius: 10,
-                  background: 'var(--studio-panel-2)',
-                  border: '1px solid var(--studio-border)',
-                  fontSize: 12,
-                  lineHeight: 1.55,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
-                  <strong style={{ color: '#a78bfa' }}>Agent 世界观与玩法拆解</strong>
-                  <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>
-                    {analysis.genreLabel}
-                  </span>
-                </div>
-                <div style={{ color: 'var(--studio-muted)', fontSize: 11.5 }}>{analysis.worldviewSummary}</div>
-                <div style={{ marginTop: 7, display: 'flex', flexWrap: 'wrap', gap: 5, fontSize: 10.5, fontFamily: 'var(--font-mono)' }}>
-                  <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>状态 {analysis.stats.length}</span>
-                  <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>物品 {analysis.inventory.length}</span>
-                  <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>人物 {analysis.npcs.length}</span>
-                  <span className="studio-btn" style={{ padding: '2px 7px', cursor: 'default' }}>字段 {analysis.rawFieldCount}</span>
-                </div>
-              </div>
-
-              {/* Theme Directions Picker (Step 1 & Step 3) */}
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700 }}>
-                    <Palette size={13} color="#a78bfa" />
-                    {showAllThemes ? '全部 9 套精选主题' : '为本作品推荐的 3 套主题方向'}
-                  </span>
-                  <button
-                    onClick={() => setShowAllThemes((v) => !v)}
-                    style={{ background: 'transparent', border: 'none', color: '#38bdf8', fontSize: 11, cursor: 'pointer' }}
-                  >
-                    {showAllThemes ? '仅看推荐 3 套' : '展开全部 9 套'}
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {displayedThemes.map((t) => {
-                    const selected = currentSpec.theme.id === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        onClick={() => handleSelectTheme(t.id)}
-                        style={{
-                          textAlign: 'left',
-                          padding: 10,
-                          borderRadius: 10,
-                          border: `1px solid ${selected ? '#a78bfa' : 'var(--studio-border)'}`,
-                          background: selected ? 'rgba(139, 92, 246, 0.14)' : 'var(--studio-panel-2)',
-                          color: 'var(--studio-text)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <strong style={{ fontSize: 12.5 }}>{t.name}</strong>
-                          <div style={{ display: 'flex', gap: 4 }}>
-                            {[t.palette.bg, t.palette.accent, t.palette.accentSecondary].map((c, i) => (
-                              <span
-                                key={i}
-                                style={{
-                                  width: 12,
-                                  height: 12,
-                                  borderRadius: '50%',
-                                  background: c,
-                                  border: '1px solid rgba(255,255,255,0.28)',
-                                }}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                        <div style={{ fontSize: 11, color: '#38bdf8', marginTop: 2 }}>{t.subtitle}</div>
-                        <div style={{ fontSize: 11, color: 'var(--studio-muted)', marginTop: 3, lineHeight: 1.4 }}>
-                          {t.tagline}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: MULTI-TURN LOCAL PATCH AGENT CHAT (Steps 5 & 6) */}
-          {leftTab === 'agent' && (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-              {/* Quick Local Edit Chips */}
-              <div
-                style={{
-                  padding: '8px 10px',
-                  borderBottom: '1px solid var(--studio-border)',
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 5,
-                  background: 'rgba(22, 28, 44, 0.5)',
-                }}
-              >
-                {QUICK_EDIT_PROMPTS.map((q) => (
-                  <button
-                    key={q}
-                    onClick={() => handleSendAgentInstruction(q)}
-                    style={{
-                      fontSize: 11,
-                      padding: '3px 8px',
-                      borderRadius: 999,
-                      border: '1px solid var(--studio-border)',
-                      background: 'var(--studio-bg)',
-                      color: '#cbd5e1',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-
-              {/* Conversation & Patch Audit Stream */}
-              <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    style={{
-                      alignSelf: m.role === 'user' ? 'flex-end' : 'stretch',
-                      maxWidth: m.role === 'user' ? '88%' : '100%',
-                      padding: '9px 11px',
-                      borderRadius: 10,
-                      background: m.role === 'user' ? 'rgba(124, 58, 237, 0.25)' : 'var(--studio-panel-2)',
-                      border: `1px solid ${m.role === 'user' ? 'rgba(167, 139, 250, 0.45)' : 'var(--studio-border)'}`,
-                      fontSize: 12,
-                      lineHeight: 1.55,
-                      whiteSpace: 'pre-wrap',
-                    }}
-                  >
-                    <div>{m.text}</div>
-
-                    {/* Slot Isolation Diff Audit Card */}
-                    {m.audit && m.audit.operations.length > 0 && (
-                      <div
-                        style={{
-                          marginTop: 8,
-                          padding: 8,
-                          borderRadius: 8,
-                          background: 'var(--studio-bg)',
-                          border: '1px solid var(--studio-border)',
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: 10.5,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#34d399', marginBottom: 5 }}>
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <CheckCircle2 size={12} />
-                            仅改动 {m.audit.modifiedSlots.length} 个槽位 · 其余 {m.audit.untouchedSlots.length} 个槽位零变化
-                          </span>
-                          <span style={{ color: 'var(--studio-muted)' }}>{m.audit.engine}</span>
-                        </div>
-                        {m.audit.operations.map((op, i) => (
-                          <div key={i} style={{ color: '#38bdf8', marginBottom: 2 }}>
-                            ▸ [{SLOT_LABELS[op.slot]}] {op.summary}
-                          </div>
-                        ))}
-                        <div style={{ marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                          {m.audit.untouchedSlots.map((s) => (
-                            <span
-                              key={s}
-                              style={{
-                                padding: '1px 5px',
-                                borderRadius: 4,
-                                background: 'rgba(16, 185, 129, 0.08)',
-                                color: '#8a97b2',
-                                border: '1px solid rgba(16, 185, 129, 0.2)',
-                              }}
-                              title={`Hash 保持不变: ${m.audit!.slotHashesAfter[s]}`}
-                            >
-                              ✓ {SLOT_LABELS[s]} #{m.audit!.slotHashesAfter[s].slice(0, 4)}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {/* Agent Composer */}
-              <div
-                style={{
-                  padding: 10,
-                  borderTop: '1px solid var(--studio-border)',
-                  display: 'flex',
-                  gap: 6,
-                }}
-              >
-                <input
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleSendAgentInstruction()}
-                  placeholder="输入局部修改指令，如：把标题改成金色..."
-                  style={{
-                    flex: 1,
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--studio-border)',
-                    background: 'var(--studio-bg)',
-                    color: 'var(--studio-text)',
-                    fontSize: 12.5,
-                    outline: 'none',
-                  }}
-                />
-                <button
-                  className="studio-btn primary"
-                  disabled={isPatching}
-                  onClick={() => handleSendAgentInstruction()}
-                >
-                  <Send size={13} />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: UNDO / REDO HISTORY TIMELINE (Step 7) */}
-          {leftTab === 'history' && (
-            <div style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 7 }}>
-              <div style={{ fontSize: 11.5, color: 'var(--studio-muted)', marginBottom: 4 }}>
-                点击任意历史节点可即时跳转，或使用顶栏「撤回 / 重做」精确回滚任意局部修改：
-              </div>
-              {history.map((node, idx) => {
-                const isCur = idx === historyIdx;
-                return (
-                  <button
-                    key={node.id}
-                    onClick={() => setHistoryIdx(idx)}
-                    style={{
-                      textAlign: 'left',
-                      padding: '9px 11px',
-                      borderRadius: 9,
-                      border: `1px solid ${isCur ? '#a78bfa' : 'var(--studio-border)'}`,
-                      background: isCur ? 'rgba(139, 92, 246, 0.16)' : 'var(--studio-panel-2)',
-                      color: 'var(--studio-text)',
-                      cursor: 'pointer',
-                      opacity: idx > historyIdx ? 0.52 : 1,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontFamily: 'var(--font-mono)', color: isCur ? '#a78bfa' : 'var(--studio-muted)' }}>
-                      <span>#{idx + 1} {isCur ? '● 当前状态' : ''}</span>
-                      <span>{node.timestamp}</span>
-                    </div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: 3 }}>{node.label}</div>
-                    {node.audit && (
-                      <div style={{ fontSize: 10.5, color: '#34d399', marginTop: 3, fontFamily: 'var(--font-mono)' }}>
-                        改动：{node.audit.modifiedSlots.map((s) => SLOT_LABELS[s]).join(', ') || '无'}
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {leftTab === 'work' && workPanelContent}
+          {leftTab === 'agent' && agentPanelContent}
+          {leftTab === 'history' && historyPanelContent}
         </aside>
 
-        {/* RIGHT LIVE PREVIEW CANVAS */}
+        {/* CENTER LIVE PREVIEW CANVAS */}
         <section
           style={{
             flex: 1,
@@ -916,10 +1162,9 @@ export default function App() {
           }}
         >
           {viewportMode === 'mobile' ? (
-            /* Exact 390x844 iPhone Frame (Step 8) */
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
               <div style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--studio-muted)' }}>
-                iPhone 14 / 15 精准视口：390 × 844 px（防破版 / 可折叠状态抽屉）
+                iPhone 14 / 15 精准视口：390 × 844 px（亦可直接把浏览器窗口切至 390×844）
               </div>
               <div
                 style={{
@@ -944,7 +1189,6 @@ export default function App() {
               </div>
             </div>
           ) : viewportMode === 'compare' && prevSpec ? (
-            /* Side-by-Side Before vs After Visual Diff (Steps 3 & 6) */
             <div style={{ width: '100%', height: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, borderRadius: 12, overflow: 'hidden', border: '1px solid var(--studio-border)' }}>
                 <div style={{ padding: '7px 12px', background: 'var(--studio-panel-2)', fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--studio-muted)', borderBottom: '1px solid var(--studio-border)' }}>
@@ -981,7 +1225,6 @@ export default function App() {
               </div>
             </div>
           ) : (
-            /* Full Desktop Canvas */
             <div
               style={{
                 width: '100%',
@@ -1004,10 +1247,11 @@ export default function App() {
           )}
         </section>
 
-        {/* FLOATING STATE STRESS TESTER DRAWER (Step 4) */}
+        {/* NON-BLOCKING DOCKED RIGHT STATE STRESS TESTER (Step 4 — zero occlusion!) */}
         {showStressDrawer && (
           <StateTesterDrawer
             spec={currentSpec}
+            docked={true}
             onUpdateStat={handleUpdateStat}
             onStressTest={handleStressTest}
             onResetValues={handleResetValues}
@@ -1016,7 +1260,6 @@ export default function App() {
         )}
       </div>
 
-      {/* OPTIONAL LLM API MODAL */}
       {showLlmModal && (
         <LlmSettingsModal
           config={llmConfig}

@@ -1,4 +1,4 @@
-import { KeyRound, X } from 'lucide-react';
+import { Globe, KeyRound, X } from 'lucide-react';
 import type { LlmConfig } from '../types';
 
 interface LlmSettingsModalProps {
@@ -13,7 +13,7 @@ export function LlmSettingsModal({ config, onChange, onClose }: LlmSettingsModal
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0,0,0,0.65)',
+        background: 'rgba(0,0,0,0.68)',
         backdropFilter: 'blur(4px)',
         display: 'grid',
         placeItems: 'center',
@@ -24,7 +24,7 @@ export function LlmSettingsModal({ config, onChange, onClose }: LlmSettingsModal
     >
       <div
         style={{
-          width: 460,
+          width: 480,
           maxWidth: '100%',
           background: 'var(--studio-panel)',
           border: '1px solid var(--studio-border)',
@@ -45,7 +45,7 @@ export function LlmSettingsModal({ config, onChange, onClose }: LlmSettingsModal
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14 }}>
             <KeyRound size={15} color="#a78bfa" />
-            LLM API 配置（可选增强）
+            LLM 全链路设计 & 局部修补配置
           </span>
           <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--studio-muted)', cursor: 'pointer' }}>
             <X size={16} />
@@ -54,9 +54,45 @@ export function LlmSettingsModal({ config, onChange, onClose }: LlmSettingsModal
 
         <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12, fontSize: 12.5 }}>
           <p style={{ margin: 0, color: 'var(--studio-muted)', lineHeight: 1.55 }}>
-            不填写 API Key 也可直接使用内置的<strong>确定性槽位补丁引擎</strong>完成全部解析、换题与多轮局部修改。
-            如需接入任意 OpenAI 兼容模型（DeepSeek / OpenAI / 硅基流动 / OpenRouter）处理自由语义局部修补，可在此配置（仅保存在浏览器本地）：
+            接入大模型后，AI 将同时驱动：
+            <strong>① 作品 JSON 深度分析、玩法模块设计与 3 套原创主题生成</strong> +
+            <strong>② 多轮自由语句局部 JSON-Patch 精准修补</strong>（异常时无缝回退本地 12 题材动态引擎）。
           </p>
+
+          <div
+            style={{
+              padding: 10,
+              borderRadius: 9,
+              background: 'var(--studio-panel-2)',
+              border: '1px solid var(--studio-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 600, color: '#38bdf8' }}>
+              <Globe size={13} />
+              方式一：后端限流代理地址（推荐 · 甲方免填 Key，Key 不暴露前端）
+            </span>
+            <input
+              value={config.proxyUrl}
+              onChange={(e) => onChange({ ...config, proxyUrl: e.target.value })}
+              placeholder="https://your-worker.workers.dev/api/llm (可由 VITE_LLM_PROXY_URL 预设)"
+              style={{
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--studio-border)',
+                background: 'var(--studio-bg)',
+                color: 'var(--studio-text)',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11.5,
+              }}
+            />
+          </div>
+
+          <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--studio-muted)', marginTop: 2 }}>
+            方式二：直连任意 OpenAI 兼容 API（仅存浏览器内存，不落盘不上传）
+          </div>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
             <input
@@ -64,7 +100,7 @@ export function LlmSettingsModal({ config, onChange, onClose }: LlmSettingsModal
               checked={config.enabled}
               onChange={(e) => onChange({ ...config, enabled: e.target.checked })}
             />
-            <span>启用远程 LLM JSON-Patch 局部修补模式（失败自动回退本地引擎）</span>
+            <span>启用直连 OpenAI / DeepSeek / 硅基流动 / OpenRouter API</span>
           </label>
 
           <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -90,7 +126,7 @@ export function LlmSettingsModal({ config, onChange, onClose }: LlmSettingsModal
             <input
               value={config.model}
               onChange={(e) => onChange({ ...config, model: e.target.value })}
-              placeholder="deepseek-chat / gpt-4o-mini"
+              placeholder="deepseek-chat / gpt-4o-mini / claude-3-5-sonnet"
               style={{
                 padding: '8px 10px',
                 borderRadius: 8,

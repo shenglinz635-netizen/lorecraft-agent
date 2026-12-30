@@ -3,34 +3,49 @@ import type { UISpec } from '../types';
 
 interface StateTesterDrawerProps {
   spec: UISpec;
+  docked?: boolean;
   onUpdateStat: (statId: string, value: number) => void;
   onStressTest: () => void;
   onResetValues: () => void;
   onClose: () => void;
 }
 
+/**
+ * Non-blocking docked side column on desktop (never occludes any status bar card!)
+ * and full-width scrollable panel on narrow 390x844 mobile viewports.
+ */
 export function StateTesterDrawer({
   spec,
+  docked = true,
   onUpdateStat,
   onStressTest,
   onResetValues,
   onClose,
 }: StateTesterDrawerProps) {
   return (
-    <div
-      style={{
-        position: 'absolute',
-        top: 56,
-        right: 16,
-        width: 320,
-        maxWidth: 'calc(100% - 32px)',
-        background: 'var(--studio-panel)',
-        border: '1px solid var(--studio-border)',
-        borderRadius: 12,
-        boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
-        zIndex: 40,
-        overflow: 'hidden',
-      }}
+    <aside
+      style={
+        docked
+          ? {
+              width: 296,
+              flexShrink: 0,
+              background: 'var(--studio-panel)',
+              borderLeft: '1px solid var(--studio-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              minHeight: 0,
+              overflow: 'hidden',
+            }
+          : {
+              width: '100%',
+              height: '100%',
+              background: 'var(--studio-panel)',
+              display: 'flex',
+              flexDirection: 'column',
+              minHeight: 0,
+              overflow: 'hidden',
+            }
+      }
     >
       <div
         style={{
@@ -42,21 +57,23 @@ export function StateTesterDrawer({
           borderBottom: '1px solid var(--studio-border)',
           fontSize: 12.5,
           fontWeight: 700,
+          flexShrink: 0,
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Sliders size={14} color="#38bdf8" />
-          状态栏数据实时压测（防破版验证）
+          状态栏数据实时压测
         </span>
         <button
           onClick={onClose}
           style={{ background: 'transparent', border: 'none', color: 'var(--studio-muted)', cursor: 'pointer' }}
+          title="关闭压测栏"
         >
           <X size={15} />
         </button>
       </div>
 
-      <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto', flex: 1 }}>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="studio-btn primary" style={{ flex: 1 }} onClick={onStressTest}>
             <AlertTriangle size={13} />
@@ -68,8 +85,8 @@ export function StateTesterDrawer({
           </button>
         </div>
 
-        <div style={{ fontSize: 11, color: 'var(--studio-muted)', lineHeight: 1.5 }}>
-          拖动滑块或注入极端值（0%、超上限溢出、超长地名、多状态标签），验证桌面与 390×844 手机端绝不破版：
+        <div style={{ fontSize: 11.5, color: 'var(--studio-muted)', lineHeight: 1.55 }}>
+          侧栏停靠无遮挡：拖动滑块或注入极端值（0%、超上限溢出、超长地名、5 个状态标签），实时核对所有状态卡不破版。
         </div>
 
         {spec.slots.statusPanel.stats.map((s) => (
@@ -92,6 +109,6 @@ export function StateTesterDrawer({
           </div>
         ))}
       </div>
-    </div>
+    </aside>
   );
 }

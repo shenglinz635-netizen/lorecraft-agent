@@ -21,7 +21,9 @@ import {
   Zap,
 } from 'lucide-react';
 import type { DialogueEntry, SlotKey, StatItem, UISpec } from '../types';
+import { GameplayModulePanel } from './GameplayModulePanel';
 import { CornerOrnaments, OrnamentalDivider } from './Ornaments';
+import { CharacterPortrait, SceneBackdropSvg } from './ThemeArt';
 
 interface GameStageProps {
   spec: UISpec;
@@ -52,6 +54,8 @@ function StatIcon({ name, color }: { name: string; color: string }) {
       return <Coins {...props} />;
     case 'eye':
       return <Eye {...props} />;
+    case 'users':
+      return <Users {...props} />;
     default:
       return <Sparkles {...props} />;
   }
@@ -75,7 +79,7 @@ function StatCard({
   const { palette, radius, fontMono } = spec.theme;
   const pct = Math.max(0, Math.min(100, Math.round((stat.value / Math.max(1, stat.max)) * 100)));
   const isOverflow = stat.value > stat.max;
-  const isCritical = pct <= 15 && !/心魔|过载|通缉|嫌疑|辐射/.test(stat.label);
+  const isCritical = pct <= 15 && !/心魔|过载|通缉|嫌疑|辐射|危机/.test(stat.label);
   const showIcons = spec.slots.statusPanel.showIcons;
   const showNumbers = spec.slots.statusPanel.showNumbers;
 
@@ -206,7 +210,6 @@ function StatCard({
     );
   }
 
-  // 'bar' or 'segmented'
   const segments = 10;
   const filledSegs = Math.round((pct / 100) * segments);
 
@@ -324,7 +327,6 @@ export function GameStage({
   const pad = layout.compactDensity ? 10 : isMobile ? 12 : 16;
 
   const isHit = (slot: SlotKey) => highlightSlots.includes(slot);
-
   const visibleStats = slots.statusPanel.stats.filter((s) => s.visible);
 
   const handleSend = () => {
@@ -334,7 +336,7 @@ export function GameStage({
     setInputVal('');
   };
 
-  // ---- SLOT: HEADER ----
+  // ---- SLOT: HEADER (with Procedural Scene Backdrop SVG) ----
   const headerSlot = (
     <header
       className={isHit('slots.header') ? 'slot-highlight-ring' : ''}
@@ -344,13 +346,19 @@ export function GameStage({
         background: slots.header.bgOverride || p.bgSecondary,
         borderBottom: `1px solid ${slots.header.borderAccent || p.borderStrong}`,
         flexShrink: 0,
+        overflow: 'hidden',
       }}
     >
+      {slots.header.showSceneArt && (
+        <SceneBackdropSvg art={theme.sceneArt} accent={p.accent} secondary={p.accentSecondary} />
+      )}
       {slots.header.showOrnament && (
         <CornerOrnaments style={theme.ornament} color={slots.header.borderAccent || p.accent} />
       )}
       <div
         style={{
+          position: 'relative',
+          zIndex: 1,
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
@@ -448,35 +456,38 @@ export function GameStage({
         )}
       </div>
 
-      {/* World telemetry strip (location / time / weather) */}
-      <div
-        style={{
-          marginTop: 8,
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          gap: isMobile ? 8 : 14,
-          fontSize: 11.5,
-          color: p.textMuted,
-        }}
-      >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%' }}>
-          <MapPin size={12} color={p.accent} style={{ flexShrink: 0 }} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={slots.header.location}>
-            {slots.header.location}
+      {slots.header.showLocationMeta && (
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            marginTop: 8,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: isMobile ? 8 : 14,
+            fontSize: 11.5,
+            color: p.textMuted,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%' }}>
+            <MapPin size={12} color={p.accent} style={{ flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={slots.header.location}>
+              {slots.header.location}
+            </span>
           </span>
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-          <Clock size={12} color={p.accentSecondary} style={{ flexShrink: 0 }} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{slots.header.timeText}</span>
-        </span>
-        {!isMobile && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-            <Cloud size={12} color={p.textMuted} style={{ flexShrink: 0 }} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{slots.header.weatherText}</span>
+            <Clock size={12} color={p.accentSecondary} style={{ flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{slots.header.timeText}</span>
           </span>
-        )}
-      </div>
+          {!isMobile && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+              <Cloud size={12} color={p.textMuted} style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{slots.header.weatherText}</span>
+            </span>
+          )}
+        </div>
+      )}
     </header>
   );
 
@@ -493,10 +504,7 @@ export function GameStage({
       style={{
         padding: pad,
         background: slots.statusPanel.bgOverride || p.surface,
-        borderBottom:
-          layout.mode === 'split-sidebar' && !isMobile
-            ? `1px solid ${slots.statusPanel.borderColor || p.border}`
-            : `1px solid ${slots.statusPanel.borderColor || p.border}`,
+        borderBottom: `1px solid ${slots.statusPanel.borderColor || p.border}`,
         flexShrink: 0,
       }}
     >
@@ -564,7 +572,18 @@ export function GameStage({
     </section>
   ) : null;
 
-  // ---- SLOT: SIDE WIDGETS (Inventory / NPCs / Quests) ----
+  // ---- SLOT: GAMEPLAY MODULE ----
+  const gameplayModuleSlot =
+    layout.showGameplayModule && slots.gameplayModule.visible ? (
+      <GameplayModulePanel
+        module={slots.gameplayModule}
+        spec={spec}
+        isMobile={isMobile || layout.mode === 'split-sidebar'}
+        highlighted={isHit('slots.gameplayModule')}
+      />
+    ) : null;
+
+  // ---- SLOT: SIDE WIDGETS ----
   const rarityColor: Record<string, string> = {
     common: p.textMuted,
     rare: '#38bdf8',
@@ -689,24 +708,14 @@ export function GameStage({
                   minWidth: 0,
                 }}
               >
-                <div
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: '50%',
-                    border: `1.5px solid ${barColor}`,
-                    background: p.accentSoft,
-                    display: 'grid',
-                    placeItems: 'center',
-                    fontFamily: theme.fontDisplay,
-                    fontWeight: 700,
-                    fontSize: 13,
-                    color: barColor,
-                    flexShrink: 0,
-                  }}
-                >
-                  {npc.avatarGlyph}
-                </div>
+                <CharacterPortrait
+                  name={npc.name}
+                  glyph={npc.avatarGlyph}
+                  avatarUrl={npc.avatarUrl}
+                  accent={barColor}
+                  secondary={p.accentSecondary}
+                  size={34}
+                />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
                     <span style={{ fontSize: 12.5, fontWeight: 600, color: p.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -805,10 +814,10 @@ export function GameStage({
       );
     }
 
-    // NPC entry across 4 distinct dialogue styles
     const npcBg = ds.npcBgOverride || p.npcBubble;
     const isTerminal = ds.style === 'terminal-feed';
     const isScroll = ds.style === 'script-scroll';
+    const matchedNpc = slots.sideWidgets.npcs.find((n) => n.name === entry.speaker);
 
     return (
       <div
@@ -818,11 +827,7 @@ export function GameStage({
           padding: isMobile ? '11px 12px' : '13px 16px',
           borderRadius: ds.bubbleRadius,
           background: npcBg,
-          border: isScroll
-            ? `1px solid ${p.border}`
-            : isTerminal
-              ? `1px solid ${p.borderStrong}`
-              : `1px solid ${p.border}`,
+          border: isTerminal ? `1px solid ${p.borderStrong}` : `1px solid ${p.border}`,
           borderTop: ds.style === 'rpg-frame' ? `2px solid ${p.accent}` : undefined,
           borderLeft: isScroll ? `4px double ${p.accent}` : undefined,
           boxShadow: theme.glowStrength > 0.4 ? `0 4px 18px rgba(0,0,0,0.28)` : '0 2px 8px rgba(0,0,0,0.06)',
@@ -840,24 +845,15 @@ export function GameStage({
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             {ds.showSpeakerAvatar && (
-              <div
-                style={{
-                  width: 28,
-                  height: 28,
-                  borderRadius: isTerminal ? 4 : '50%',
-                  border: `1.5px solid ${p.accent}`,
-                  background: p.accentSoft,
-                  display: 'grid',
-                  placeItems: 'center',
-                  fontFamily: theme.fontDisplay,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: p.accent,
-                  flexShrink: 0,
-                }}
-              >
-                {(entry.speaker || '角').slice(0, 1)}
-              </div>
+              <CharacterPortrait
+                name={entry.speaker || '角'}
+                glyph={(entry.speaker || '角').slice(0, 1)}
+                avatarUrl={matchedNpc?.avatarUrl}
+                accent={p.accent}
+                secondary={p.accentSecondary}
+                size={30}
+                square={isTerminal}
+              />
             )}
             <span
               style={{
@@ -945,7 +941,7 @@ export function GameStage({
     <footer
       className={isHit('slots.actionBar') ? 'slot-highlight-ring' : ''}
       style={{
-        padding: isMobile ? '10px 12px 14px' : '12px 16px',
+        padding: isMobile ? '10px 12px 12px' : '12px 16px',
         background: p.bgSecondary,
         borderTop: `1px solid ${p.borderStrong}`,
         display: 'flex',
@@ -1064,10 +1060,9 @@ export function GameStage({
     >
       {headerSlot}
 
-      {/* Mobile collapsible HUD drawer so 390x844 never crowds dialogue or overflows */}
       {isMobile ? (
         <>
-          {(layout.showStatusPanel || layout.showSideWidgets) && !isNovel && (
+          {(layout.showStatusPanel || layout.showGameplayModule || layout.showSideWidgets) && !isNovel && (
             <div style={{ borderBottom: `1px solid ${p.border}`, background: p.surface, flexShrink: 0 }}>
               <button
                 onClick={() => setMobileHudOpen((v) => !v)}
@@ -1085,17 +1080,20 @@ export function GameStage({
                   cursor: 'pointer',
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span>{slots.statusPanel.title}</span>
-                  <span style={{ fontFamily: theme.fontMono, fontSize: 11, color: p.textMuted }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {slots.statusPanel.title}
+                  </span>
+                  <span style={{ fontFamily: theme.fontMono, fontSize: 11, color: p.textMuted, flexShrink: 0 }}>
                     ({visibleStats.slice(0, 2).map((s) => `${s.label.slice(0, 2)} ${formatCompactNumber(s.value)}`).join(' · ')})
                   </span>
                 </span>
                 {mobileHudOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
               </button>
               {mobileHudOpen && (
-                <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+                <div style={{ maxHeight: 340, overflowY: 'auto' }}>
                   {statusPanelSlot}
+                  {gameplayModuleSlot}
                   {sideWidgetsSlot}
                 </div>
               )}
@@ -1118,6 +1116,7 @@ export function GameStage({
             }}
           >
             {statusPanelSlot}
+            {gameplayModuleSlot}
             {sideWidgetsSlot}
           </div>
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -1132,12 +1131,13 @@ export function GameStage({
         </div>
       ) : isBottomDock ? (
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+          {gameplayModuleSlot}
           <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
               {dialogueStageSlot}
             </div>
             {layout.showSideWidgets && (
-              <div style={{ width: 280, flexShrink: 0, borderLeft: `1px solid ${p.border}`, overflowY: 'auto' }}>
+              <div style={{ width: 276, flexShrink: 0, borderLeft: `1px solid ${p.border}`, overflowY: 'auto' }}>
                 {sideWidgetsSlot}
               </div>
             )}
@@ -1149,6 +1149,7 @@ export function GameStage({
         /* Default: top-hud */
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           {statusPanelSlot}
+          {gameplayModuleSlot}
           <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
               {dialogueStageSlot}
@@ -1157,7 +1158,7 @@ export function GameStage({
             {layout.showSideWidgets && (
               <div
                 style={{
-                  width: 280,
+                  width: 276,
                   flexShrink: 0,
                   borderLeft: `1px solid ${p.border}`,
                   background: p.bgSecondary,

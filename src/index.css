@@ -28,6 +28,7 @@ body,
   color: var(--studio-text);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 ::-webkit-scrollbar {
@@ -110,6 +111,33 @@ body,
   background-image:
     radial-gradient(circle at 88% 8%, rgba(219, 39, 119, 0.10), transparent 42%),
     radial-gradient(circle at 10% 92%, rgba(245, 158, 11, 0.08), transparent 45%);
+}
+
+.tex-sports-court {
+  background-image:
+    radial-gradient(ellipse at 20% 0%, rgba(234, 88, 12, 0.10), transparent 52%),
+    repeating-linear-gradient(90deg, rgba(180, 120, 60, 0.04) 0px, rgba(180, 120, 60, 0.04) 2px, transparent 2px, transparent 36px);
+}
+
+.tex-imperial-brocade {
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(234, 179, 8, 0.16), transparent 55%),
+    repeating-linear-gradient(60deg, rgba(234, 179, 8, 0.03) 0px, rgba(234, 179, 8, 0.03) 1px, transparent 1px, transparent 18px),
+    repeating-linear-gradient(-60deg, rgba(225, 29, 72, 0.03) 0px, rgba(225, 29, 72, 0.03) 1px, transparent 1px, transparent 18px);
+}
+
+.tex-bistro-warm {
+  background-image:
+    radial-gradient(circle at 85% 10%, rgba(245, 158, 11, 0.12), transparent 45%),
+    repeating-linear-gradient(0deg, rgba(180, 83, 9, 0.025) 0px, rgba(180, 83, 9, 0.025) 1px, transparent 1px, transparent 24px);
+}
+
+.tex-urban-slate {
+  background-image:
+    radial-gradient(circle at 90% 10%, rgba(15, 118, 110, 0.08), transparent 48%),
+    linear-gradient(rgba(15, 23, 42, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
+  background-size: auto, 32px 32px, 32px 32px;
 }
 
 /* ================= STUDIO UI CONTROLS ================= */
