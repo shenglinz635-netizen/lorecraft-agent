@@ -1,75 +1,42 @@
-import type {
-  GameplayModuleData,
-  LlmConfig,
-  SlotKey,
-  ThemeDirection,
-  UISpec,
-  WorkAnalysis,
-} from '../types';
+import type { LlmConfig, ThemeDirection, UISpec, WorkAnalysis } from '../types';
 import { analyzeWorkJson } from './analyzer';
 import {
   applyStructuredPatchOps,
   compileLocalPatchInstruction,
+  finalizeScopedPatch,
   type PatchExecutionResult,
 } from './patchEngine';
-
-const ALLOWED_SLOTS = new Set<SlotKey>([
-  'layout',
-  'slots.header',
-  'slots.statusPanel',
-  'slots.gameplayModule',
-  'slots.sideWidgets',
-  'slots.dialogueStage',
-  'slots.actionBar',
-]);
+import { validateLlmDesignPayload, validateLlmPatchOps } from './validator';
 
 const DESIGN_SYSTEM_PROMPT = `You are a Senior Game UI Art Director & Interactive Fiction Systems Architect.
-Given ANY raw work JSON (e.g., volleyball club training, imperial harem intrigue, canteen management, cyberpunk noir, xianxia, etc.), analyze its worldview, core gameplay loop, and design:
+Given ANY raw work JSON (e.g., idol agency, courtroom lawyer, farm sim, volleyball, palace intrigue, canteen, etc.), analyze its worldview, core gameplay loop, and design:
 1. Accurate genreLabel (in Chinese), worldviewSummary, gameplayLoop
-2. 4 authentic domain-specific status metrics (NEVER use generic HP/MP/Gold unless it's an RPG!)
+2. 4 authentic domain-specific status metrics derived from the work's theme (NEVER use HP/MP/Gold unless it's an RPG)
 3. A domain-specific gameplayModule matching the exact gameplay:
    - Sports/competition -> kind: "scoreboard-roster" with scoreboard { homeName, homeScore, awayName, awayScore, periodLabel, roster: [{name,pos,stamina,form}] }
    - Palace/hierarchy -> kind: "hierarchy-ladder" with ladder { currentRankIndex, ranks: [...], factions: [{name,power,stance}] }
-   - Shop/canteen/restaurant -> kind: "ledger-menu" with ledger { cashFlowLabel, revenue, expense, rating, menu: [{name,price,stock,tag}] }
-   - Anything else -> kind: "custom-tracker" with cards: [{label, value, badge, progress}]
-4. 4 domain-authentic quickChoices, domain-authentic slotTitles, and 3 DISTINCT brand-new ThemeDirections with high-contrast harmonious color palettes (bg, bgSecondary, surface, surfaceElevated, border, borderStrong, text, textMuted, accent, accentSoft, accentSecondary, danger, success, playerBubble, npcBubble).
+   - Shop/canteen/farm/restaurant -> kind: "ledger-menu" with ledger { cashFlowLabel, revenue, expense, rating, menu: [{name,price,stock,tag}] }
+   - Idol/lawyer/other -> kind: "custom-tracker" with cards: [{label, value, badge, progress}]
+4. 4 domain-authentic quickChoices, slotTitles, and 3 DISTINCT brand-new ThemeDirections with valid #hex/rgba palettes.
 
-Return ONLY valid JSON with shape:
-{
-  "genreLabel": "string",
-  "worldviewSummary": "string",
-  "gameplayLoop": "string",
-  "location": "string",
-  "timeText": "string",
-  "weatherText": "string",
-  "chapterText": "string",
-  "statusTags": ["string"],
-  "stats": [{ "id":"s1","label":"string","value":75,"max":100,"unit":"%","color":"#ea580c","icon":"flame","kind":"bar","visible":true }],
-  "quickChoices": ["string","string","string","string"],
-  "slotTitles": { "statusTitle":"string","inventoryTitle":"string","npcsTitle":"string","questsTitle":"string","inputPlaceholder":"string","sendLabel":"string" },
-  "gameplayModule": { "kind":"...", "title":"...", "subtitle":"...", "visible":true, "accentColor":"", "bgOverride":"", ... },
-  "themes": [ { "id":"llm-1","name":"...","subtitle":"...","tagline":"...","texture":"sports-court|imperial-brocade|bistro-warm|urban-slate|gilded-obsidian|celadon-silk|cyber-crt|parchment|frosted-aurora","ornament":"cloud-scroll|cyber-brackets|victorian-filigree|rune-diamond|sakura-petal|minimal-hairline","sceneArt":"sports-court|palace-pavilion|bistro-kitchen|xianxia-peaks|cyber-skyline|victorian-fog|campus-sakura|urban-night|procedural-wave","dialogueStyle":"rpg-frame|chat-bubble|script-scroll|terminal-feed","statStyle":"bar|segmented|pill|gauge","radius":10,"glowStrength":0.25,"palette":{...} } ]
-}
-No markdown fences.`;
+Return ONLY valid JSON without markdown fences.`;
 
-const PATCH_SYSTEM_PROMPT = `You are a precision UI Patch Compiler for an interactive AI fiction / SillyTavern game UI studio.
-Given the current 8-slot UISpec summary and a user's local modification request (pay close attention to Chinese negations like 不要/别/去掉/取消!), output ONLY a JSON object with this exact shape:
+const PATCH_SYSTEM_PROMPT = `You are a precision UI Patch Compiler for an interactive AI fiction game UI studio.
+Given the current 8-slot UISpec summary and a user's local modification request (pay strict attention to Chinese verb negation such as "不要隐藏X" = keep visible; if the request is ambiguous, return empty ops [] and ask a clarifying question in explanation!), output ONLY a JSON object:
 {
-  "explanation": "Concise Chinese explanation of what single slot/field was changed",
+  "explanation": "Concise Chinese explanation (or clarifying question if ops is empty)",
   "ops": [
     { "slot": "slots.header", "field": "titleColor", "value": "#38bdf8", "summary": "顶部标题颜色 → #38bdf8" }
   ]
 }
-STRICT RULES:
-1. Only emit operations for the exact fields the user asked to change. NEVER touch unrelated slots!
-2. Allowed slots and fields:
-   - "layout": mode ("top-hud"|"split-sidebar"|"bottom-dock"|"novel-immersive"), compactDensity (bool), showStatusPanel (bool), showGameplayModule (bool), showSideWidgets (bool), showQuickChoices (bool)
-   - "slots.header": title (string), subtitle (string), location (string), timeText (string), weatherText (string), titleColor (css color), titleSize (14..32), showOrnament (bool), showSceneArt (bool), showBadges (bool), showLocationMeta (bool), bgOverride (css color), borderAccent (css color)
-   - "slots.statusPanel": title (string), style ("bar"|"segmented"|"pill"|"gauge"), columns (2|3|4), showIcons (bool), showNumbers (bool), bgOverride (css color), borderColor (css color)
-   - "slots.gameplayModule": title (string), visible (bool), accentColor (css color), bgOverride (css color)
-   - "slots.sideWidgets": activeTab ("inventory"|"npcs"|"quests"), accentColor (css color), bgOverride (css color)
-   - "slots.dialogueStage": style ("rpg-frame"|"chat-bubble"|"script-scroll"|"terminal-feed"), fontSize (12..22), lineHeight (1.4..2.3), bubbleRadius (0..28), showTimestamps (bool), showEmotionBadge (bool), showSpeakerAvatar (bool), npcBgOverride (css color), playerBgOverride (css color), narratorAccent (css color)
-   - "slots.actionBar": placeholder (string), sendLabel (string), sendBgOverride (css color), choiceLayout ("grid"|"stack"|"pills"), choiceAccent (css color)
+STRICT WHITELIST:
+- "layout": mode ("top-hud"|"split-sidebar"|"bottom-dock"|"novel-immersive"), sidebarWidth (220..420), compactDensity (bool), showStatusPanel (bool), showGameplayModule (bool), showSideWidgets (bool), showQuickChoices (bool)
+- "slots.header": title (string), subtitle (string), location (string), timeText (string), weatherText (string), titleColor (css color), titleSize (14..34), showOrnament (bool), showSceneArt (bool), showBadges (bool), showLocationMeta (bool), bgOverride (css color), borderAccent (css color)
+- "slots.statusPanel": title (string), style ("bar"|"segmented"|"pill"|"gauge"), columns (1..4), showIcons (bool), showNumbers (bool), bgOverride (css color), borderColor (css color)
+- "slots.gameplayModule": title (string), subtitle (string), visible (bool), accentColor (css color), bgOverride (css color)
+- "slots.sideWidgets": activeTab ("inventory"|"npcs"|"quests"), accentColor (css color), bgOverride (css color)
+- "slots.dialogueStage": style ("rpg-frame"|"chat-bubble"|"script-scroll"|"terminal-feed"), fontSize (11..24), lineHeight (1.3..2.4), bubbleRadius (0..32), showTimestamps (bool), showEmotionBadge (bool), showSpeakerAvatar (bool), npcBgOverride (css color), playerBgOverride (css color), narratorAccent (css color)
+- "slots.actionBar": placeholder (string), sendLabel (string), sendBgOverride (css color), choiceLayout ("grid"|"stack"|"pills"), choiceAccent (css color)
 Return valid JSON only, no markdown fences.`;
 
 export function hasActiveLlmEndpoint(llm: LlmConfig): boolean {
@@ -132,8 +99,8 @@ function stripJsonFences(raw: string): string {
 }
 
 /**
- * Stage 1: Full LLM Work Analysis, Gameplay Module Architecture & Bespoke Theme Synthesis.
- * Falls back cleanly to our upgraded 12-domain + procedural dynamic analyzer when offline / no endpoint.
+ * Stage 1: Full LLM Work Analysis, Gameplay Module Architecture & Bespoke Theme Synthesis
+ * with strict whitelist/type/range validation on EVERY field returned by the LLM.
  */
 export async function analyzeAndDesignWork(
   rawJsonText: string,
@@ -156,103 +123,56 @@ export async function analyzeAndDesignWork(
     );
     if (!content) return baseRes;
 
-    const parsed = JSON.parse(stripJsonFences(content)) as Partial<{
-      genreLabel: string;
-      worldviewSummary: string;
-      gameplayLoop: string;
-      location: string;
-      timeText: string;
-      weatherText: string;
-      chapterText: string;
-      statusTags: string[];
-      stats: WorkAnalysis['stats'];
-      quickChoices: string[];
-      slotTitles: WorkAnalysis['slotTitles'];
-      gameplayModule: GameplayModuleData;
-      themes: Partial<ThemeDirection>[];
-    }>;
-
+    const rawParsed = JSON.parse(stripJsonFences(content));
     const base = baseRes.analysis;
-    const validThemes: ThemeDirection[] = (parsed.themes ?? [])
-      .filter((t): t is Partial<ThemeDirection> & { palette: ThemeDirection['palette'] } =>
-        Boolean(t && t.name && t.palette && t.palette.bg && t.palette.text && t.palette.accent),
-      )
-      .slice(0, 3)
-      .map((t, idx) => ({
-        id: t.id || `llm-theme-${Date.now()}-${idx}`,
-        name: t.name!,
-        subtitle: t.subtitle || 'LLM 定制主题',
-        tagline: t.tagline || '由大模型根据作品内容实时生成的原创视觉方案',
-        genreFit: [base.genre],
-        texture: t.texture || base.recommendedThemes[0].texture,
-        ornament: t.ornament || base.recommendedThemes[0].ornament,
-        sceneArt: t.sceneArt || base.recommendedThemes[0].sceneArt,
-        dialogueStyle: t.dialogueStyle || 'chat-bubble',
-        statStyle: t.statStyle || 'bar',
-        fontDisplay: t.fontDisplay || '"Noto Serif SC", "Noto Sans SC", serif',
-        fontBody: t.fontBody || '"Noto Sans SC", sans-serif',
-        fontMono: '"JetBrains Mono", Consolas, monospace',
-        isProcedural: true,
-        palette: {
-          ...base.recommendedThemes[0].palette,
-          ...t.palette,
-        },
-        radius: typeof t.radius === 'number' ? t.radius : 10,
-        glowStrength: typeof t.glowStrength === 'number' ? t.glowStrength : 0.25,
-      }));
+    const { value: validated, warnings } = validateLlmDesignPayload(
+      rawParsed,
+      base.recommendedThemes[0],
+    );
 
-    const finalThemes = validThemes.length >= 2 ? validThemes : base.recommendedThemes;
+    const finalThemes =
+      validated.themes && validated.themes.length >= 2
+        ? validated.themes
+        : base.recommendedThemes;
 
     return {
       ok: true,
       analysis: {
         ...base,
-        genreLabel: parsed.genreLabel || base.genreLabel,
-        worldviewSummary: parsed.worldviewSummary || base.worldviewSummary,
-        gameplayLoop: parsed.gameplayLoop || base.gameplayLoop,
-        location: parsed.location || base.location,
-        timeText: parsed.timeText || base.timeText,
-        weatherText: parsed.weatherText || base.weatherText,
-        chapterText: parsed.chapterText || base.chapterText,
-        statusTags:
-          Array.isArray(parsed.statusTags) && parsed.statusTags.length > 0
-            ? parsed.statusTags.slice(0, 5)
-            : base.statusTags,
-        stats:
-          Array.isArray(parsed.stats) && parsed.stats.length >= 2
-            ? parsed.stats.slice(0, 6).map((s, i) => ({
-                ...s,
-                id: s.id || `llm_stat_${i}`,
-                kind: 'bar',
-                visible: true,
-              }))
-            : base.stats,
-        quickChoices:
-          Array.isArray(parsed.quickChoices) && parsed.quickChoices.length >= 2
-            ? parsed.quickChoices.slice(0, 4)
-            : base.quickChoices,
-        slotTitles: parsed.slotTitles ? { ...base.slotTitles!, ...parsed.slotTitles } : base.slotTitles,
-        gameplayModule:
-          parsed.gameplayModule && parsed.gameplayModule.title
-            ? {
-                ...base.gameplayModule,
-                ...parsed.gameplayModule,
-                visible: true,
-              }
-            : base.gameplayModule,
+        genreLabel: validated.genreLabel || base.genreLabel,
+        worldviewSummary: validated.worldviewSummary || base.worldviewSummary,
+        gameplayLoop: validated.gameplayLoop || base.gameplayLoop,
+        location: validated.location || base.location,
+        timeText: validated.timeText || base.timeText,
+        weatherText: validated.weatherText || base.weatherText,
+        chapterText: validated.chapterText || base.chapterText,
+        statusTags: validated.statusTags ?? base.statusTags,
+        stats: validated.stats ?? base.stats,
+        quickChoices: validated.quickChoices ?? base.quickChoices,
+        slotTitles: validated.slotTitles
+          ? { ...base.slotTitles!, ...validated.slotTitles }
+          : base.slotTitles,
+        gameplayModule: validated.gameplayModule ?? base.gameplayModule,
         recommendedThemes: finalThemes,
         recommendedThemeIds: finalThemes.map((t) => t.id),
         analysisEngine: 'llm-design-engine',
+        validationWarnings: warnings.length > 0 ? warnings : undefined,
       },
     };
-  } catch {
-    return baseRes;
+  } catch (err) {
+    return {
+      ok: true,
+      analysis: {
+        ...baseRes.analysis,
+        validationWarnings: [`LLM 设计响应解析异常（${err instanceof Error ? err.message : String(err)}），已自动回退本地实提引擎`],
+      },
+    };
   }
 }
 
 /**
- * Stage 2: Dual-engine multi-turn local patch runner.
- * Calls Proxy/LLM JSON-Patch when configured; falls back seamlessly to negation-aware Local Compiler.
+ * Stage 2: Dual-engine multi-turn local patch runner with strict whitelist/type/range validation.
+ * Any invalid LLM op is dropped and explicitly reported in `audit.validationWarnings`.
  */
 export async function executeAgentPatch(
   spec: UISpec,
@@ -311,22 +231,44 @@ export async function executeAgentPatch(
 
     const parsed = JSON.parse(stripJsonFences(content)) as {
       explanation?: string;
-      ops?: { slot: SlotKey; field: string; value: unknown; summary?: string }[];
+      ops?: unknown;
     };
 
-    const validOps = (parsed.ops ?? []).filter(
-      (o) => ALLOWED_SLOTS.has(o.slot) && typeof o.field === 'string',
-    );
+    const { value: validOps, warnings } = validateLlmPatchOps(parsed.ops);
+
     if (validOps.length === 0) {
-      return compileLocalPatchInstruction(spec, instruction, extraThemes);
+      if (warnings.length > 0) {
+        return finalizeScopedPatch(
+          spec,
+          spec,
+          instruction,
+          [],
+          `LLM 返回的修改操作均未通过白名单/类型/范围校验，已全部丢弃（界面零改动）：${warnings.join('；')}。`,
+          'llm-json-patch',
+          { validationWarnings: warnings, needsClarification: true },
+        );
+      }
+      return finalizeScopedPatch(
+        spec,
+        spec,
+        instruction,
+        [],
+        parsed.explanation || '未做改动：指令意图不够明确，请补充具体要修改的组件和目标值。',
+        'llm-json-patch',
+        { needsClarification: true },
+      );
     }
+
+    const warnNote =
+      warnings.length > 0 ? `（已校验并丢弃 ${warnings.length} 项不合格字段：${warnings.join('；')}）` : '';
 
     return applyStructuredPatchOps(
       spec,
       validOps,
       instruction,
-      parsed.explanation || '已通过 LLM JSON-Patch 精准修改目标槽位，其余 7 个槽位零改动。',
+      (parsed.explanation || '已通过 LLM JSON-Patch 精准修改目标槽位。') + warnNote,
       'llm-json-patch',
+      { validationWarnings: warnings.length > 0 ? warnings : undefined },
     );
   } catch {
     return compileLocalPatchInstruction(spec, instruction, extraThemes);

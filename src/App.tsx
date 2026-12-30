@@ -209,8 +209,12 @@ export default function App() {
         id: `sys_${Date.now()}`,
         role: 'agent',
         text: `已解析作品《${res.analysis.title}》（识别题材：${res.analysis.genreLabel}，引擎：${
-          res.analysis.analysisEngine === 'llm-design-engine' ? 'LLM 原创设计引擎' : '12 题材动态拆解引擎'
-        }），已生成专属玩法模块「${res.analysis.gameplayModule.title}」、${res.analysis.stats.length} 项核心状态与 3 套定制主题方向。`,
+          res.analysis.analysisEngine === 'llm-design-engine' ? 'LLM 原创设计引擎' : 'JSON 实提动态引擎'
+        }），已生成模块「${res.analysis.gameplayModule.title}」、${res.analysis.stats.length} 项核心状态与 3 套定制主题方向。${
+          res.analysis.validationWarnings?.length
+            ? `\n⚠ 校验提示：${res.analysis.validationWarnings.join('；')}`
+            : ''
+        }`,
       },
     ]);
   };
@@ -302,21 +306,23 @@ export default function App() {
   };
 
   const handleRevertSingleStep = (targetIdx: number) => {
-    const res = revertSinglePatchStep(currentSpec, history, targetIdx);
+    const res = revertSinglePatchStep(currentSpec, history, targetIdx, historyIdx);
     if (!res) return;
-    const truncated = history
-      .slice(0, historyIdx + 1)
-      .map((n, i) => (i === targetIdx ? { ...n, reverted: true } : n));
-    const node: HistoryNode = {
-      id: `rev_${Date.now()}`,
-      label: `独立撤回步 #${targetIdx + 1}`,
-      timestamp: formatTime(),
-      spec: res.nextSpec,
-      audit: res.audit,
-    };
-    const nextHist = [...truncated, node];
-    setHistory(nextHist);
-    setHistoryIdx(nextHist.length - 1);
+    if (res.audit.operations.length > 0) {
+      const truncated = history
+        .slice(0, historyIdx + 1)
+        .map((n, i) => (i === targetIdx ? { ...n, reverted: true } : n));
+      const node: HistoryNode = {
+        id: `rev_${Date.now()}`,
+        label: `独立撤回步 #${targetIdx + 1}`,
+        timestamp: formatTime(),
+        spec: res.nextSpec,
+        audit: res.audit,
+      };
+      const nextHist = [...truncated, node];
+      setHistory(nextHist);
+      setHistoryIdx(nextHist.length - 1);
+    }
     setMessages((prev) => [
       ...prev,
       {
@@ -326,6 +332,7 @@ export default function App() {
         audit: res.audit,
       },
     ]);
+    setLeftTab('agent');
   };
 
   // Step 4: Live state bar stress testing
@@ -696,6 +703,28 @@ export default function App() {
             }}
           >
             <div>{m.text}</div>
+
+            {m.audit && (m.audit.validationWarnings?.length || m.audit.skippedConflicts?.length) ? (
+              <div
+                style={{
+                  marginTop: 7,
+                  padding: '6px 8px',
+                  borderRadius: 7,
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.38)',
+                  color: '#fcd34d',
+                  fontSize: 11,
+                  lineHeight: 1.45,
+                }}
+              >
+                {(m.audit.skippedConflicts ?? []).map((c, idx) => (
+                  <div key={`c_${idx}`}>⚠ 冲突保留：{c}</div>
+                ))}
+                {(m.audit.validationWarnings ?? []).map((w, idx) => (
+                  <div key={`w_${idx}`}>⚠ 校验丢弃：{w}</div>
+                ))}
+              </div>
+            ) : null}
 
             {m.audit && m.audit.operations.length > 0 && (
               <div

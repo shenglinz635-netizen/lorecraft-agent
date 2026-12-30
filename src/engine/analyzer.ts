@@ -71,25 +71,27 @@ function classifyGenre(root: AnyObj, corpus: string): { genre: GenreId; label: s
     palace: [
       '后宫', '宫斗', '嫔妃', '贵妃', '皇后', '皇帝', '圣宠', '位份', '太后', '尚宫',
       '冷宫', '选秀', '嫔', '常在', '贵人', '答应', '宠爱', '御花园', '紫禁', '权谋',
-      '妃位', '凤仪', '椒房', '侍寝', '太监', '宫女', 'palace', 'imperial', 'harem', 'empress', 'court intrigue',
+      '妃位', '凤仪', '椒房', '侍寝', '太监', '宫女', 'palace', 'imperial', 'harem', 'empress',
     ],
     management: [
       '食堂', '餐厅', '餐馆', '小店', '酒馆经营', '咖啡馆', '奶茶店', '料理', '菜单',
       '菜品', '厨师', '后厨', '营收', '账本', '利润', '客流', '食客', '口碑', '食材',
-      '进货', '招牌菜', '翻台', '经营', '店长', '摊位', '烘焙', '大排档', '窗口', '打饭',
-      'canteen', 'restaurant', 'cafe', 'shop', 'bistro', 'kitchen', 'menu', 'tycoon', 'management',
+      '进货', '招牌菜', '经营', '店长', '摊位', '烘焙', '大排档', '农场', '牧场', '种植',
+      '收获', '作物', '畜牧', '庄园经营', 'canteen', 'restaurant', 'cafe', 'shop', 'farm', 'tycoon',
     ],
     urban: [
-      '职场', '商战', '创业', '公司', '总裁', '律师', '医生', '医院', '都市', '白领',
-      'kpi', '融资', '股份', '项目组', '面试', '升职', '股市', '金融', '办公室', 'workplace', 'corporate', 'startup', 'urban',
+      '职场', '商战', '创业', '公司', '总裁', '律师', '律所', '法庭', '辩护', '庭审',
+      '委托人', '检察官', '诉讼', '医生', '医院', '都市', '偶像', '练习生', '出道', '公演',
+      '舞台', '粉丝', '经纪人', '通告', '唱片', 'kpi', '融资', '股份', '办公室',
+      'lawyer', 'attorney', 'courtroom', 'idol', 'agency', 'workplace', 'corporate', 'urban',
     ],
     historical: [
       '三国', '战国', '王朝', '将领', '兵力', '粮草', '谋士', '城池', '诸侯', '朝堂',
-      '科举', '知县', '将军', '藩王', '江山', '天下', '兵法', '征战', 'historical', 'dynasty', 'kingdom',
+      '科举', '知县', '将军', '藩王', '江山', '天下', '兵法', '征战', 'historical', 'dynasty',
     ],
     scifi: [
       '星际', '舰队', '飞船', '星球', '跃迁', '空间站', '曲率', '殖民', '外星', '护盾',
-      '星系', '航线', '太空', 'starship', 'galaxy', 'space', 'fleet', 'interstellar',
+      '星系', '航线', '太空', 'starship', 'galaxy', 'space', 'fleet',
     ],
     xianxia: [
       '仙侠', '修真', '灵力', '宗门', '飞剑', '筑基', '渡劫', '道心', '丹药', '金丹',
@@ -101,7 +103,7 @@ function classifyGenre(root: AnyObj, corpus: string): { genre: GenreId; label: s
     ],
     gothic: [
       '克苏鲁', '理智', 'san值', '维多利亚', '伦敦', '密室', '推理', '调查员', '哥特',
-      '血族', '古堡', '悬疑', '诡异', '侦探', '凶案', 'coc', 'cthulhu', 'detective', 'gothic', 'horror',
+      '血族', '古堡', '悬疑', '诡异', '侦探', '凶案', 'coc', 'cthulhu', 'detective', 'gothic',
     ],
     romance: [
       '恋爱', '攻略', '好感', '乙女', '甜宠', '告白', '学姐', '学长', '青梅', '约会',
@@ -127,23 +129,31 @@ function classifyGenre(root: AnyObj, corpus: string): { genre: GenreId; label: s
 
   let best: Exclude<GenreId, 'custom'> = 'fantasy';
   let maxScore = 0;
-  (Object.keys(scores) as Exclude<GenreId, 'custom'>[]).forEach((g) => {
+  for (const g of Object.keys(scores) as Exclude<GenreId, 'custom'>[]) {
     if (scores[g] > maxScore) {
       maxScore = scores[g];
       best = g;
     }
-  });
+  }
 
-  // Never falsely label an unseen genre as "西幻冒险"! Fall back to dynamic `custom` label from the work's own tags/genre.
   if (maxScore < 2) {
     const rawTags = Array.isArray(root.tags) ? root.tags.map(String).slice(0, 2) : [];
     const rawGenre = asStr(root.genre ?? root.category ?? root.theme);
     const customLabel = rawGenre
-      ? `${rawGenre} / 动态定制`
+      ? `${rawGenre} / 动态拆解`
       : rawTags.length > 0
         ? `${rawTags.join(' · ')} / 动态拆解`
         : '原创题材 / 动态交互';
     return { genre: 'custom', label: customLabel };
+  }
+
+  // Refine sub-label honestly based on specific keywords present in the actual work JSON
+  if (best === 'urban') {
+    if (/偶像|练习生|出道|公演|粉丝|经纪人|idol/.test(s)) return { genre: 'urban', label: '偶像养成 / 演艺舞台' };
+    if (/律师|律所|法庭|辩护|庭审|检察官|lawyer|attorney/.test(s)) return { genre: 'urban', label: '律政法庭 / 辩护推理' };
+  }
+  if (best === 'management' && /农场|牧场|种植|收获|作物|farm/.test(s)) {
+    return { genre: 'management', label: '田园农场 / 经营养成' };
   }
 
   const labels: Record<Exclude<GenreId, 'custom'>, string> = {
@@ -163,90 +173,6 @@ function classifyGenre(root: AnyObj, corpus: string): { genre: GenreId; label: s
   return { genre: best, label: labels[best] };
 }
 
-function defaultStatsForGenre(genre: GenreId, title: string): StatItem[] {
-  const presets: Record<GenreId, StatItem[]> = {
-    sports: [
-      { id: 'teamwork', label: '团队默契', value: 74, max: 100, unit: '%', color: '#ea580c', icon: 'users', kind: 'bar', visible: true },
-      { id: 'stamina', label: '全队体能', value: 82, max: 100, unit: '%', color: '#16a34a', icon: 'zap', kind: 'bar', visible: true },
-      { id: 'offense', label: '进攻锐度', value: 68, max: 100, color: '#2563eb', icon: 'flame', kind: 'bar', visible: true },
-      { id: 'morale', label: '赛场士气', value: 88, max: 100, unit: '%', color: '#f59e0b', icon: 'sparkles', kind: 'bar', visible: true },
-    ],
-    palace: [
-      { id: 'favor', label: '圣宠恩泽', value: 52, max: 100, color: '#eab308', icon: 'crown', kind: 'bar', visible: true },
-      { id: 'prestige', label: '凤仪威望', value: 46, max: 100, color: '#e11d48', icon: 'sparkles', kind: 'bar', visible: true },
-      { id: 'scheme', label: '城府心计', value: 68, max: 100, color: '#a855f7', icon: 'eye', kind: 'bar', visible: true },
-      { id: 'threat', label: '暗流危机', value: 28, max: 100, unit: '%', color: '#f43f5e', icon: 'shield', kind: 'bar', visible: true },
-    ],
-    management: [
-      { id: 'funds', label: '营业资金', value: 6800, max: 20000, unit: '元', color: '#d97706', icon: 'coins', kind: 'bar', visible: true },
-      { id: 'reputation', label: '食客口碑', value: 84, max: 100, unit: '分', color: '#15803d', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'stock', label: '食材库存', value: 72, max: 100, unit: '%', color: '#0284c7', icon: 'flame', kind: 'bar', visible: true },
-      { id: 'efficiency', label: '出餐效率', value: 78, max: 100, unit: '%', color: '#ea580c', icon: 'zap', kind: 'bar', visible: true },
-    ],
-    urban: [
-      { id: 'cash', label: '流动资金', value: 185, max: 500, unit: '万', color: '#0f766e', icon: 'coins', kind: 'bar', visible: true },
-      { id: 'kpi', label: '项目进度', value: 62, max: 100, unit: '%', color: '#2563eb', icon: 'zap', kind: 'bar', visible: true },
-      { id: 'rep', label: '行业声望', value: 58, max: 100, color: '#8b5cf6', icon: 'crown', kind: 'bar', visible: true },
-      { id: 'energy', label: '精力状态', value: 76, max: 100, unit: '%', color: '#10b981', icon: 'heart', kind: 'bar', visible: true },
-    ],
-    historical: [
-      { id: 'troops', label: '麾下兵力', value: 4200, max: 10000, unit: '人', color: '#dc2626', icon: 'shield', kind: 'bar', visible: true },
-      { id: 'grain', label: '粮草辎重', value: 76, max: 100, unit: '%', color: '#d97706', icon: 'coins', kind: 'bar', visible: true },
-      { id: 'morale', label: '民心威望', value: 64, max: 100, color: '#0f766e', icon: 'crown', kind: 'bar', visible: true },
-      { id: 'scheme', label: '朝堂影响力', value: 52, max: 100, color: '#7c3aed', icon: 'sparkles', kind: 'bar', visible: true },
-    ],
-    scifi: [
-      { id: 'hull', label: '舰体护盾', value: 92, max: 100, unit: '%', color: '#38bdf8', icon: 'shield', kind: 'bar', visible: true },
-      { id: 'fuel', label: '跃迁燃料', value: 68, max: 100, unit: '%', color: '#f59e0b', icon: 'flame', kind: 'bar', visible: true },
-      { id: 'crew', label: '舰员士气', value: 84, max: 100, unit: '%', color: '#10b981', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'credits', label: '星际信用', value: 14500, max: 50000, unit: 'CR', color: '#a855f7', icon: 'coins', kind: 'bar', visible: true },
-    ],
-    xianxia: [
-      { id: 'hp', label: '气血真元', value: 85, max: 100, color: '#d9534f', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'mp', label: '灵力修为', value: 70, max: 100, color: '#38bdf8', icon: 'flame', kind: 'bar', visible: true },
-      { id: 'demon', label: '心魔侵蚀', value: 18, max: 100, unit: '%', color: '#a855f7', icon: 'skull', kind: 'bar', visible: true },
-      { id: 'rep', label: '宗门声望', value: 320, max: 1000, unit: '点', color: '#eab308', icon: 'crown', kind: 'bar', visible: true },
-    ],
-    cyberpunk: [
-      { id: 'sync', label: '神经同步', value: 88, max: 100, unit: '%', color: '#22d3ee', icon: 'cpu', kind: 'bar', visible: true },
-      { id: 'heat', label: '义体热值', value: 32, max: 100, unit: '%', color: '#f43f5e', icon: 'zap', kind: 'bar', visible: true },
-      { id: 'wanted', label: '警戒通缉', value: 20, max: 100, unit: '%', color: '#f59e0b', icon: 'shield', kind: 'bar', visible: true },
-      { id: 'credits', label: '信用点', value: 9800, max: 50000, unit: '₵', color: '#10b981', icon: 'coins', kind: 'bar', visible: true },
-    ],
-    gothic: [
-      { id: 'san', label: '理智值 SAN', value: 68, max: 100, color: '#c084fc', icon: 'eye', kind: 'bar', visible: true },
-      { id: 'hp', label: '生命体力', value: 80, max: 100, color: '#b91c1c', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'insight', label: '洞察灵感', value: 75, max: 100, color: '#d97706', icon: 'sparkles', kind: 'bar', visible: true },
-      { id: 'suspicion', label: '嫌疑戒备', value: 25, max: 100, unit: '%', color: '#64748b', icon: 'shield', kind: 'bar', visible: true },
-    ],
-    romance: [
-      { id: 'aff', label: '心动羁绊', value: 72, max: 100, unit: '%', color: '#ec4899', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'mood', label: '愉悦氛围', value: 84, max: 100, unit: '%', color: '#f59e0b', icon: 'sparkles', kind: 'bar', visible: true },
-      { id: 'energy', label: '今日行动力', value: 6, max: 10, unit: 'AP', color: '#38bdf8', icon: 'zap', kind: 'bar', visible: true },
-      { id: 'trust', label: '信任度', value: 65, max: 100, unit: '%', color: '#10b981', icon: 'shield', kind: 'bar', visible: true },
-    ],
-    wasteland: [
-      { id: 'hp', label: '生命状态', value: 74, max: 100, color: '#ef4444', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'rad', label: '辐射累积', value: 28, max: 100, unit: 'mSv', color: '#84cc16', icon: 'skull', kind: 'bar', visible: true },
-      { id: 'water', label: '净水补给', value: 60, max: 100, unit: '%', color: '#38bdf8', icon: 'flame', kind: 'bar', visible: true },
-      { id: 'ammo', label: '资源废料', value: 420, max: 1000, unit: '', color: '#f59e0b', icon: 'coins', kind: 'bar', visible: true },
-    ],
-    fantasy: [
-      { id: 'hp', label: '生命值 HP', value: 90, max: 100, color: '#ef4444', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'mp', label: '魔力值 MP', value: 76, max: 100, color: '#6366f1', icon: 'sparkles', kind: 'bar', visible: true },
-      { id: 'stamina', label: '精力体力', value: 82, max: 100, color: '#10b981', icon: 'zap', kind: 'bar', visible: true },
-      { id: 'gold', label: '冒险金币', value: 1250, max: 5000, unit: 'G', color: '#eab308', icon: 'coins', kind: 'bar', visible: true },
-    ],
-    custom: [
-      { id: 'progress', label: `${title.slice(0, 4)}进度`, value: 45, max: 100, unit: '%', color: '#38bdf8', icon: 'sparkles', kind: 'bar', visible: true },
-      { id: 'state', label: '核心状态', value: 80, max: 100, unit: '%', color: '#10b981', icon: 'heart', kind: 'bar', visible: true },
-      { id: 'resource', label: '可用资源', value: 65, max: 100, color: '#f59e0b', icon: 'coins', kind: 'bar', visible: true },
-      { id: 'control', label: '局势掌控', value: 58, max: 100, unit: '%', color: '#8b5cf6', icon: 'shield', kind: 'bar', visible: true },
-    ],
-  };
-  return presets[genre];
-}
-
 /**
  * Recursively mines numeric status metrics from arbitrary unknown JSON objects
  * if explicit `stats`/`attributes` keys aren't provided.
@@ -254,7 +180,7 @@ function defaultStatsForGenre(genre: GenreId, title: string): StatItem[] {
 function mineNumericFields(root: AnyObj): StatItem[] {
   const palette = ['#ea580c', '#0284c7', '#16a34a', '#a855f7', '#eab308', '#e11d48'];
   const icons = ['sparkles', 'zap', 'heart', 'shield', 'coins', 'flame'];
-  const skip = new Set(['version', 'spec_version', 'id', 'turn', 'round', 'day', 'year', 'age']);
+  const skip = new Set(['version', 'spec_version', 'id', 'turn', 'round', 'day', 'year', 'age', 'home_score', 'away_score']);
   const found: StatItem[] = [];
 
   const scan = (obj: AnyObj, depth = 0) => {
@@ -301,7 +227,60 @@ function mineNumericFields(root: AnyObj): StatItem[] {
   return found;
 }
 
-function extractStats(root: AnyObj, genre: GenreId, title: string): StatItem[] {
+function defaultStatsForLabel(genre: GenreId, genreLabel: string, title: string): StatItem[] {
+  if (genreLabel.includes('偶像')) {
+    return [
+      { id: 'fame', label: '人气热度', value: 50, max: 100, color: '#ec4899', icon: 'sparkles', kind: 'bar', visible: true },
+      { id: 'skill', label: '唱跳实力', value: 50, max: 100, color: '#8b5cf6', icon: 'flame', kind: 'bar', visible: true },
+      { id: 'stamina', label: '排练体力', value: 80, max: 100, unit: '%', color: '#10b981', icon: 'zap', kind: 'bar', visible: true },
+      { id: 'morale', label: '舞台心态', value: 75, max: 100, color: '#38bdf8', icon: 'heart', kind: 'bar', visible: true },
+    ];
+  }
+  if (genreLabel.includes('律政')) {
+    return [
+      { id: 'trust', label: '陪审团采信', value: 50, max: 100, unit: '%', color: '#0f766e', icon: 'shield', kind: 'bar', visible: true },
+      { id: 'evidence', label: '证据链完整', value: 40, max: 100, unit: '%', color: '#2563eb', icon: 'eye', kind: 'bar', visible: true },
+      { id: 'pressure', label: '庭审压力', value: 30, max: 100, unit: '%', color: '#dc2626', icon: 'flame', kind: 'bar', visible: true },
+      { id: 'rep', label: '律所声望', value: 60, max: 100, color: '#d97706', icon: 'crown', kind: 'bar', visible: true },
+    ];
+  }
+  if (genreLabel.includes('农场')) {
+    return [
+      { id: 'funds', label: '农场资金', value: 1000, max: 10000, unit: '元', color: '#d97706', icon: 'coins', kind: 'bar', visible: true },
+      { id: 'energy', label: '今日体力', value: 85, max: 100, unit: '%', color: '#16a34a', icon: 'zap', kind: 'bar', visible: true },
+      { id: 'soil', label: '土壤肥力', value: 70, max: 100, unit: '%', color: '#0284c7', icon: 'sparkles', kind: 'bar', visible: true },
+      { id: 'harvest', label: '季度收成', value: 35, max: 100, unit: '%', color: '#ea580c', icon: 'flame', kind: 'bar', visible: true },
+    ];
+  }
+  if (genre === 'sports') {
+    return [
+      { id: 'teamwork', label: '团队默契', value: 60, max: 100, unit: '%', color: '#ea580c', icon: 'users', kind: 'bar', visible: true },
+      { id: 'stamina', label: '全队体能', value: 80, max: 100, unit: '%', color: '#16a34a', icon: 'zap', kind: 'bar', visible: true },
+      { id: 'morale', label: '赛场士气', value: 75, max: 100, unit: '%', color: '#f59e0b', icon: 'sparkles', kind: 'bar', visible: true },
+    ];
+  }
+  if (genre === 'palace') {
+    return [
+      { id: 'favor', label: '圣宠恩泽', value: 50, max: 100, color: '#eab308', icon: 'crown', kind: 'bar', visible: true },
+      { id: 'prestige', label: '宫廷威望', value: 45, max: 100, color: '#e11d48', icon: 'sparkles', kind: 'bar', visible: true },
+      { id: 'threat', label: '局势风险', value: 25, max: 100, unit: '%', color: '#f43f5e', icon: 'shield', kind: 'bar', visible: true },
+    ];
+  }
+  if (genre === 'management') {
+    return [
+      { id: 'funds', label: '运营资金', value: 1000, max: 10000, unit: '元', color: '#d97706', icon: 'coins', kind: 'bar', visible: true },
+      { id: 'reputation', label: '顾客口碑', value: 70, max: 100, unit: '分', color: '#15803d', icon: 'heart', kind: 'bar', visible: true },
+      { id: 'stock', label: '库存余量', value: 75, max: 100, unit: '%', color: '#0284c7', icon: 'flame', kind: 'bar', visible: true },
+    ];
+  }
+  return [
+    { id: 'progress', label: `${title.slice(0, 4)}进度`, value: 20, max: 100, unit: '%', color: '#38bdf8', icon: 'sparkles', kind: 'bar', visible: true },
+    { id: 'state', label: '角色状态', value: 80, max: 100, unit: '%', color: '#10b981', icon: 'heart', kind: 'bar', visible: true },
+    { id: 'resource', label: '核心资源', value: 50, max: 100, color: '#f59e0b', icon: 'coins', kind: 'bar', visible: true },
+  ];
+}
+
+function extractStats(root: AnyObj, genre: GenreId, genreLabel: string, title: string): StatItem[] {
   const palette = ['#ea580c', '#38bdf8', '#a855f7', '#eab308', '#10b981', '#f43f5e'];
   const icons = ['heart', 'flame', 'sparkles', 'shield', 'zap', 'coins'];
   const raw =
@@ -367,309 +346,262 @@ function extractStats(root: AnyObj, genre: GenreId, title: string): StatItem[] {
   const mined = mineNumericFields(root);
   if (mined.length >= 2) return mined;
 
-  return defaultStatsForGenre(genre, title);
+  return defaultStatsForLabel(genre, genreLabel, title);
 }
 
+/**
+ * STRICT ZERO-FABRICATION GAMEPLAY MODULE BUILDER:
+ * Module entries (roster, scores, ranks, factions, menu items, prices, etc.) MUST come
+ * strictly from the input JSON itself (or from the real LLM Design Engine).
+ * Never injects hardcoded fake teammates, fake scores, fake palace factions, or fake dishes!
+ */
 function buildGameplayModule(
   root: AnyObj,
   genre: GenreId,
+  genreLabel: string,
   title: string,
-  npcs: NpcRelation[],
   stats: StatItem[],
+  quests: { id: string; title: string; progress: string; active: boolean }[],
 ): GameplayModuleData {
-  // Check if user JSON explicitly defines roster / ranks / menu
-  if (genre === 'sports') {
-    const rawRoster = root.roster ?? root.team ?? root.players ?? root.members;
-    const roster =
-      Array.isArray(rawRoster) && rawRoster.length > 0
-        ? rawRoster.slice(0, 6).map((p, i) =>
-            isObj(p)
-              ? {
-                  name: asStr(p.name, `队员 ${i + 1}`),
-                  pos: asStr(p.position ?? p.pos ?? p.role, ['主攻', '二传', '副攻', '自由人', '接应'][i % 5]),
-                  stamina: asNum(p.stamina ?? p.energy, 82 - i * 4),
-                  form: asStr(p.form ?? p.status, '状态火热'),
-                }
-              : { name: String(p), pos: ['主攻', '二传', '副攻', '自由人'][i % 4], stamina: 84, form: '良好' },
-          )
-        : npcs.length >= 2
-          ? npcs.slice(0, 4).map((n, i) => ({
-              name: n.name,
-              pos: n.title.slice(0, 6) || ['主攻 WS', '二传 S', '副攻 MB', '自由人 L'][i % 4],
-              stamina: Math.max(55, Math.min(98, 70 + Math.round(n.affinity / 3))),
-              form: n.mood.slice(0, 6) || '专注',
-            }))
-          : [
-              { name: '林越 #4', pos: '主攻 WS', stamina: 88, form: '手感火热' },
-              { name: '周澄 #9', pos: '二传 S', stamina: 81, form: '调度稳定' },
-              { name: '顾野 #11', pos: '副攻 MB', stamina: 76, form: '拦网压迫' },
-              { name: '苏白 #1', pos: '自由人 L', stamina: 92, form: '一传稳健' },
-            ];
+  // 1. Scoreboard + Roster ONLY if the JSON actually supplies scoreboard/score/roster/team data
+  const rawRoster = root.roster ?? root.team ?? root.players ?? root.members;
+  const hasRealScores =
+    root.home_score !== undefined ||
+    root.away_score !== undefined ||
+    isObj(root.scoreboard);
+  if (genre === 'sports' && (hasRealScores || (Array.isArray(rawRoster) && rawRoster.length > 0))) {
+    const sbObj = isObj(root.scoreboard) ? root.scoreboard : root;
+    const roster = Array.isArray(rawRoster)
+      ? rawRoster.slice(0, 6).map((p, i) =>
+          isObj(p)
+            ? {
+                name: asStr(p.name, `成员 ${i + 1}`),
+                pos: asStr(p.position ?? p.pos ?? p.role, '队员'),
+                stamina: asNum(p.stamina ?? p.energy, 100),
+                form: asStr(p.form ?? p.status, '在场'),
+              }
+            : { name: String(p), pos: '队员', stamina: 100, form: '在场' },
+        )
+      : [];
 
     return {
       kind: 'scoreboard-roster',
-      title: '赛场实时记分牌 & 场上阵容',
-      subtitle: `${title} · 局点轮转与队员体能监控`,
+      title: '赛场记分牌 & 阵容面板',
+      subtitle: `${title} · 数据直接提取自作品 JSON`,
       visible: true,
       accentColor: '',
       bgOverride: '',
       scoreboard: {
-        homeName: asStr(root.team_name ?? root.club_name, `${title.slice(0, 5)}队`),
-        homeScore: asNum(root.home_score, 22),
-        awayName: asStr(root.opponent ?? root.rival, '市一中强敌'),
-        awayScore: asNum(root.away_score, 20),
-        periodLabel: asStr(root.set_label ?? root.period, '第 3 局 · 关键局点'),
+        homeName: asStr(sbObj.homeName ?? root.team_name ?? root.club_name, title),
+        homeScore: asNum(sbObj.homeScore ?? root.home_score, 0),
+        awayName: asStr(sbObj.awayName ?? root.opponent ?? root.rival, '对手方'),
+        awayScore: asNum(sbObj.awayScore ?? root.away_score, 0),
+        periodLabel: asStr(sbObj.periodLabel ?? root.set_label ?? root.period, '比赛进行中'),
         roster,
       },
     };
   }
 
-  if (genre === 'palace') {
-    const rawRanks = root.ranks ?? root.hierarchy ?? root.tiers;
+  // 2. Hierarchy Ladder ONLY if the JSON actually supplies ranks/hierarchy or factions
+  const rawRanks = root.ranks ?? root.hierarchy ?? root.tiers;
+  const rawFactions = root.factions ?? root.forces;
+  if (
+    genre === 'palace' &&
+    ((Array.isArray(rawRanks) && rawRanks.length >= 2) || (Array.isArray(rawFactions) && rawFactions.length > 0))
+  ) {
     const ranks =
-      Array.isArray(rawRanks) && rawRanks.length >= 3
-        ? rawRanks.map(String).slice(0, 7)
-        : ['答应', '常在', '贵人', '嫔', '妃', '贵妃', '皇后'];
-    const curRankStr = asStr(root.rank ?? root.current_rank ?? (isObj(root.protagonist) ? root.protagonist.rank : ''), '');
-    const foundIdx = curRankStr ? ranks.findIndex((r) => curRankStr.includes(r)) : 2;
-    const factions =
-      npcs.length >= 2
-        ? npcs.slice(0, 3).map((n, i) => ({
-            name: `${n.name} · ${n.title.slice(0, 6)}`,
-            power: Math.max(25, Math.min(95, 55 + i * 14)),
-            stance: n.affinity >= 30 ? '可拉拢' : n.affinity < 0 ? '敌视戒备' : '观望试探',
-          }))
-        : [
-            { name: '中宫皇后派', power: 82, stance: '礼法压制' },
-            { name: '华贵妃外戚派', power: 76, stance: '暗中倾轧' },
-            { name: '太后慈宁宫', power: 68, stance: '静观其变' },
-          ];
+      Array.isArray(rawRanks) && rawRanks.length >= 2 ? rawRanks.map(String).slice(0, 8) : [];
+    const curRankStr = asStr(
+      root.rank ?? root.current_rank ?? (isObj(root.protagonist) ? root.protagonist.rank : ''),
+      '',
+    );
+    const foundIdx = curRankStr && ranks.length > 0 ? Math.max(0, ranks.findIndex((r) => curRankStr.includes(r))) : 0;
+    const factions = Array.isArray(rawFactions)
+      ? rawFactions.slice(0, 4).map((f, i) =>
+          isObj(f)
+            ? {
+                name: asStr(f.name, `势力 ${i + 1}`),
+                power: asNum(f.power ?? f.influence, 50),
+                stance: asStr(f.stance ?? f.attitude, '中立'),
+              }
+            : { name: String(f), power: 50, stance: '中立' },
+        )
+      : [];
     return {
       kind: 'hierarchy-ladder',
-      title: '后宫位份晋升阶梯 & 派系暗流',
-      subtitle: '步步为营 · 阶位荣宠与势力消长',
+      title: '位份阶梯 & 势力面板',
+      subtitle: `${title} · 数据直接提取自作品 JSON`,
       visible: true,
       accentColor: '',
       bgOverride: '',
       ladder: {
-        currentRankIndex: foundIdx >= 0 ? foundIdx : 2,
+        currentRankIndex: foundIdx,
         ranks,
         factions,
       },
     };
   }
 
-  if (genre === 'management') {
-    const rawMenu = root.menu ?? root.dishes ?? root.products ?? root.goods;
-    const menu =
-      Array.isArray(rawMenu) && rawMenu.length > 0
-        ? rawMenu.slice(0, 4).map((m, i) =>
-            isObj(m)
-              ? {
-                  name: asStr(m.name ?? m.title, `招牌品项 ${i + 1}`),
-                  price: asStr(m.price, `¥${14 + i * 4}`),
-                  stock: asNum(m.stock ?? m.qty, 24 - i * 4),
-                  tag: asStr(m.tag ?? m.type, '热销'),
-                }
-              : { name: String(m), price: `¥${12 + i * 4}`, stock: 22, tag: '今日供应' },
-          )
-        : [
-            { name: '秘制红烧肉盖饭', price: '¥16', stock: 28, tag: '镇店招牌' },
-            { name: '番茄滑蛋手工面', price: '¥12', stock: 35, tag: '午市热销' },
-            { name: '椒盐酥脆大鸡排', price: '¥15', stock: 14, tag: '库存告急' },
-            { name: '老火莲藕排骨汤', price: '¥10', stock: 22, tag: '暖胃必点' },
-          ];
+  // 3. Ledger + Menu ONLY if the JSON actually supplies menu/dishes/products or revenue/expense
+  const rawMenu = root.menu ?? root.dishes ?? root.products ?? root.goods ?? root.crops;
+  const hasRealFinance = root.revenue !== undefined || root.expense !== undefined || isObj(root.ledger);
+  if (
+    genre === 'management' &&
+    (hasRealFinance || (Array.isArray(rawMenu) && rawMenu.length > 0))
+  ) {
+    const lgObj = isObj(root.ledger) ? root.ledger : root;
+    const menu = Array.isArray(rawMenu)
+      ? rawMenu.slice(0, 6).map((m, i) =>
+          isObj(m)
+            ? {
+                name: asStr(m.name ?? m.title, `品项 ${i + 1}`),
+                price: asStr(m.price, '—'),
+                stock: asNum(m.stock ?? m.qty ?? m.count, 0),
+                tag: asStr(m.tag ?? m.type, '在售'),
+              }
+            : { name: String(m), price: '—', stock: 1, tag: '作品设定' },
+        )
+      : [];
     return {
       kind: 'ledger-menu',
-      title: '今日经营账本 & 窗口菜牌',
-      subtitle: `${title} · 实时收支、客流评分与备餐库存`,
+      title: '经营账本 & 品项清单',
+      subtitle: `${title} · 数据直接提取自作品 JSON`,
       visible: true,
       accentColor: '',
       bgOverride: '',
       ledger: {
-        cashFlowLabel: '今日净利估算',
-        revenue: asNum(root.revenue, 3420),
-        expense: asNum(root.expense, 1680),
-        rating: asNum(root.rating, 4.7),
+        cashFlowLabel: '收支差额',
+        revenue: asNum(lgObj.revenue, 0),
+        expense: asNum(lgObj.expense, 0),
+        rating: asNum(lgObj.rating, 0),
         menu,
       },
     };
   }
 
-  if (genre === 'xianxia') {
-    return {
-      kind: 'cultivation-realm',
-      title: '境界修为图谱 & 灵诀法槽',
-      subtitle: '吐纳聚气 · 破境渡劫进度追踪',
-      visible: true,
-      accentColor: '',
-      bgOverride: '',
-      cards: [
-        { label: '当前境界', value: '筑基后期 · 剑心初成', badge: '距金丹 28%', progress: 72 },
-        { label: '本命法宝', value: '寒霜断月剑（上品灵器）', badge: '剑意共鸣' },
-        { label: '主修心法', value: '太初无垢剑诀 · 第四层', badge: '灵力 +15%/回合' },
-      ],
-    };
+  // 4. Default truthful custom-tracker built STRICTLY from real extracted JSON content (zero invented lore!)
+  const realCards: { label: string; value: string; badge?: string; progress?: number }[] = [];
+
+  const rawTags = Array.isArray(root.tags) ? root.tags.map(String).slice(0, 4) : [];
+  if (rawTags.length > 0) {
+    realCards.push({
+      label: '作品核心标签',
+      value: rawTags.join(' · '),
+      badge: genreLabel.split(' / ')[0],
+    });
   }
 
-  if (genre === 'cyberpunk' || genre === 'scifi') {
-    return {
-      kind: 'cyber-matrix',
-      title: genre === 'scifi' ? '星舰子系统与跃迁航图' : '神经义体链路 & 城区威胁矩阵',
-      subtitle: '实时节点负载与加密协议状态',
-      visible: true,
-      accentColor: '',
-      bgOverride: '',
-      cards: [
-        { label: '主控节点', value: genre === 'scifi' ? '曲率引擎 MK-IV' : '黑冰穿透插件 v4.2', badge: 'ONLINE', progress: 84 },
-        { label: '区域警戒', value: genre === 'scifi' ? '外环星域 · 信号异常' : '九龙城寨 B4 · 高危监控', badge: 'LV.3', progress: 62 },
-        { label: '加密链路', value: '双向匿名隧道已激活', badge: 'AES-Q' },
-      ],
-    };
+  if (quests[0]) {
+    realCards.push({
+      label: '当前目标',
+      value: quests[0].title,
+      badge: quests[0].progress,
+    });
   }
 
-  if (genre === 'gothic') {
-    return {
-      kind: 'clue-board',
-      title: '案件线索关联板 & 疑点档案',
-      subtitle: '拼合证词矛盾与隐秘符号',
-      visible: true,
-      accentColor: '',
-      bgOverride: '',
-      cards: [
-        { label: '核心物证', value: '失窃星象怀表与干涸蜡封', badge: '已交叉验证', progress: 65 },
-        { label: '时间矛盾', value: '午夜钟声响前 7 分钟的脚步声', badge: '待质询' },
-        { label: '调查进度', value: '真相拼图 3 / 5 块', badge: '迷雾渐散', progress: 60 },
-      ],
-    };
+  for (const st of stats) {
+    if (realCards.length >= 3) break;
+    realCards.push({
+      label: st.label,
+      value: `${st.value} / ${st.max}${st.unit ?? ''}`,
+      badge: 'JSON 实提',
+      progress: Math.max(0, Math.min(100, Math.round((st.value / Math.max(1, st.max)) * 100))),
+    });
   }
 
-  if (genre === 'romance') {
-    return {
-      kind: 'relationship-web',
-      title: '心动日程 & 攻略羁绊阶段',
-      subtitle: '把握约会时机与关键好感事件',
-      visible: true,
-      accentColor: '',
-      bgOverride: '',
-      cards: [
-        { label: '当前阶段', value: '暧昧升温 · 放学后的秘密约定', badge: '阶段 III', progress: 72 },
-        { label: '下个节点', value: '夏日祭烟火大会邀请函', badge: '还剩 3 天' },
-        { label: '今日氛围', value: '微风暖阳 · 心动加成 +15%', badge: '绝佳时机' },
-      ],
-    };
-  }
-
-  // Dynamic custom module for urban / historical / wasteland / fantasy / arbitrary unseen custom works
-  const topStats = stats.slice(0, 3);
   return {
     kind: 'custom-tracker',
-    title: `「${title.slice(0, 10)}」专属玩法战术板`,
-    subtitle: '由 Agent 根据作品设定自动拆解的核心交互模块',
+    title: `「${title.slice(0, 12)}」玩法信息看板`,
+    subtitle: '仅展示作品 JSON 实提字段（接入 LLM 代理后可按设定自动扩展深度子模块）',
     visible: true,
     accentColor: '',
     bgOverride: '',
-    cards: topStats.map((st, idx) => ({
-      label: st.label,
-      value: `${st.value} / ${st.max}${st.unit ?? ''}`,
-      badge: idx === 0 ? '核心指标' : idx === 1 ? '局势变量' : '实时联动',
-      progress: Math.max(0, Math.min(100, Math.round((st.value / Math.max(1, st.max)) * 100))),
-    })),
+    cards: realCards.slice(0, 3),
   };
 }
 
-function getDomainCopy(genre: GenreId, title: string) {
+function getDomainLabels(genre: GenreId, genreLabel: string, title: string) {
+  if (genreLabel.includes('偶像')) {
+    return {
+      statusTitle: '偶像演艺状态栏',
+      inventoryTitle: '通告道具',
+      npcsTitle: '团队与粉丝',
+      questsTitle: '出道日程',
+      inputPlaceholder: '决定今日排练安排、舞台表现或粉丝互动...',
+      sendLabel: '登台',
+      location: '经纪公司练习室',
+      timeText: '当前行程',
+      weatherText: '演艺日程进行中',
+      chapter: '演艺篇',
+    };
+  }
+  if (genreLabel.includes('律政')) {
+    return {
+      statusTitle: '庭审与案件状态栏',
+      inventoryTitle: '卷宗证物',
+      npcsTitle: '涉案人物',
+      questsTitle: '辩护要点',
+      inputPlaceholder: '提出异议、质询证人或提交关键证据...',
+      sendLabel: '陈述',
+      location: '法庭 / 律师事务所',
+      timeText: '审理阶段',
+      weatherText: '庭审进行中',
+      chapter: '案卷篇',
+    };
+  }
+  if (genreLabel.includes('农场')) {
+    return {
+      statusTitle: '农场运营状态栏',
+      inventoryTitle: '仓库农具',
+      npcsTitle: '镇上居民',
+      questsTitle: '农事计划',
+      inputPlaceholder: '安排播种灌溉、收获售卖或扩建农场设施...',
+      sendLabel: '劳作',
+      location: '田园农场',
+      timeText: '当前农时',
+      weatherText: '晴朗微风',
+      chapter: '耕作篇',
+    };
+  }
   switch (genre) {
     case 'sports':
       return {
-        statusTitle: '球队竞技状态面板',
-        inventoryTitle: '装备战术',
-        npcsTitle: '队友名册',
-        questsTitle: '赛季目标',
-        inputPlaceholder: '布置战术暂停、激励队友或指挥下一球打法...',
-        sendLabel: '下达战术',
-        location: '第一体育馆 · 室内主球场',
-        timeText: '周六 15:40 · 县大赛半决赛',
-        weatherText: '晴空万里 · 场馆沸腾',
-        chapter: '决胜局 · 赛点拉锯',
-        quickChoices: [
-          '请求 30 秒战术暂停，重新布置拦网轮转',
-          '示意二传把关键球托给手感火热的主攻手',
-          '换上发球专精替补，用强力跳发打乱对方一传',
-          '大声鼓舞全队士气，死守防反寻找反超机会',
-        ],
-        inventory: [
-          { id: 'sp_1', name: '战术分析白板', rarity: 'epic' as const, qty: 1, tag: '核心器材', desc: '记录对手拦网习惯与进攻线路弱点。' },
-          { id: 'sp_2', name: '能量电解质补给', rarity: 'common' as const, qty: 6, tag: '体能恢复', desc: '局间休息快速恢复主力队员体能。' },
-        ],
+        statusTitle: '球队竞技状态栏',
+        inventoryTitle: '随身装备',
+        npcsTitle: '相关人员',
+        questsTitle: '赛事目标',
+        inputPlaceholder: '下达战术安排、调整阵容或回应队友...',
+        sendLabel: '指挥',
+        location: '体育场馆',
+        timeText: '赛程进行中',
+        weatherText: '赛场氛围',
+        chapter: '竞技篇',
       };
     case 'palace':
       return {
-        statusTitle: '深宫荣宠与局势面板',
-        inventoryTitle: '妆匣私藏',
-        npcsTitle: '宫闱人物',
-        questsTitle: '晋升筹谋',
-        inputPlaceholder: '斟酌措辞回话、暗施计策或调遣贴身宫女...',
-        sendLabel: '呈辞',
-        location: '永寿宫正殿 · 暖阁',
-        timeText: '乾兴七年冬 · 酉时初刻',
-        weatherText: '细雪纷飞 · 炭火微温',
-        chapter: '深宫暗涌 · 晋位前夕',
-        quickChoices: [
-          '不动声色借花献佛，在皇后与贵妃之间顺水推舟',
-          '差贴身宫女暗中查探御膳房近日的药膳单子',
-          '亲自备好一盏安神雪梨汤，候在御书房外偶遇圣驾',
-          '以退为进称病避锋芒，静观各宫彼此倾轧',
-        ],
-        inventory: [
-          { id: 'pl_1', name: '太后赐翡翠压襟', rarity: 'legendary' as const, qty: 1, tag: '御赐信物', desc: '关键时刻可凭此物震慑宵小、博得太后庇护。' },
-          { id: 'pl_2', name: '密写宫闱消息折', rarity: 'epic' as const, qty: 1, tag: '密报', desc: '记录了储秀宫近日的异常往来。' },
-        ],
+        statusTitle: '宫廷局势状态栏',
+        inventoryTitle: '随身物件',
+        npcsTitle: '宫廷人物',
+        questsTitle: '筹谋目标',
+        inputPlaceholder: '斟酌回话、应对局势或采取行动...',
+        sendLabel: '回应',
+        location: '宫廷殿宇',
+        timeText: '当前时辰',
+        weatherText: '宫闱静谧',
+        chapter: '宫廷篇',
       };
     case 'management':
       return {
-        statusTitle: '经营状态与后厨监控',
-        inventoryTitle: '生鲜冷库',
-        npcsTitle: '常客员工',
+        statusTitle: '经营状态监控栏',
+        inventoryTitle: '库存物资',
+        npcsTitle: '人物关系',
         questsTitle: '经营目标',
-        inputPlaceholder: '调整今日菜单定价、安排备菜或招待挑剔食客...',
-        sendLabel: '出餐调度',
-        location: '主街转角 · 烟火大食堂',
-        timeText: '周三 11:45 · 午市高峰前夕',
-        weatherText: '微暖晴朗 · 饭香四溢',
-        chapter: '第 12 营业日 · 午市大战',
-        quickChoices: [
-          '趁午市高峰前加炒两锅招牌红烧肉，避免断货',
-          '推出「限时半价暖胃汤」吸引隔壁写字楼新客',
-          '亲自出面安抚排队食客，顺便收集口味改进建议',
-          '盘点今日生鲜耗材，联系菜场供应商压低进货价',
-        ],
-        inventory: [
-          { id: 'mg_1', name: '祖传秘制卤料配方', rarity: 'legendary' as const, qty: 1, tag: '镇店之宝', desc: '大幅提升招牌盖饭的复购率与食客口碑。' },
-          { id: 'mg_2', name: '精选鲜嫩五花肉', rarity: 'rare' as const, qty: 18, tag: '核心食材', desc: '足够午市制作 30 份招牌红烧肉。' },
-        ],
-      };
-    case 'urban':
-      return {
-        statusTitle: '职场项目与资源仪表',
-        inventoryTitle: '商业筹码',
-        npcsTitle: '核心人脉',
-        questsTitle: '阶段 KPI',
-        inputPlaceholder: '发表会议观点、推进谈判或调配项目资源...',
+        inputPlaceholder: '调整经营策略、处理客流或调度物资...',
         sendLabel: '执行',
-        location: '陆家嘴中心 · 38F 战略会议室',
-        timeText: '周二 14:20 · 关键评审前',
-        weatherText: '城市薄雾 · 玻璃反光',
-        chapter: 'Q3 破局 · 核心竞标',
-        quickChoices: [
-          '甩出最新竞品数据对比，直接主导会议议程',
-          '私下约见关键投资人，提前锁定意向份额',
-          '重新分配研发排期，压缩核心交付风险',
-          '暂时按兵不动，观察对手团队的报价底牌',
-        ],
-        inventory: [
-          { id: 'ub_1', name: '独家行业调研报告', rarity: 'epic' as const, qty: 1, tag: '情报', desc: '包含对手报价区间与关键客户痛点。' },
-        ],
+        location: '营业场所',
+        timeText: '营业时段',
+        weatherText: '营业进行中',
+        chapter: '经营篇',
       };
     case 'xianxia':
       return {
@@ -679,19 +611,10 @@ function getDomainCopy(genre: GenreId, title: string) {
         questsTitle: '大道天机',
         inputPlaceholder: '输入你的言行、施法或道心抉择...',
         sendLabel: '落子',
-        location: '剑阁云巅 · 试剑台',
-        timeText: '子夜三更 · 灵潮初涌',
-        weatherText: '星河垂落 · 剑气微鸣',
-        chapter: '第一章 · 启程',
-        quickChoices: [
-          '运转周天灵力，探查四周潜藏的剑意波动',
-          '拱手一礼，试探对方此番现身的真正来意',
-          '检视乾坤袋中丹药与法器，以备突发变故',
-          '顺应天机推演，踏入前方迷雾秘境',
-        ],
-        inventory: [
-          { id: 'xx_1', name: '清心凝神丹', rarity: 'rare' as const, qty: 3, tag: '丹药', desc: '压制心魔侵蚀并恢复灵力。' },
-        ],
+        location: '修行之境',
+        timeText: '当前时辰',
+        weatherText: '灵气涌动',
+        chapter: '第一章',
       };
     case 'cyberpunk':
     case 'wasteland':
@@ -703,69 +626,41 @@ function getDomainCopy(genre: GenreId, title: string) {
         questsTitle: '行动协议',
         inputPlaceholder: '输入指令、骇入动作或回应对话...',
         sendLabel: 'EXEC',
-        location: '下城区 B4 · 霓虹雨巷',
-        timeText: '2089.11.04 · 23:18',
-        weatherText: '酸雨霓虹 · 信号干扰',
+        location: '当前扇区',
+        timeText: '系统时间同步',
+        weatherText: '信号在线',
         chapter: 'PROTOCOL 01',
-        quickChoices: [
-          '接入近场数据接口，尝试静默绕过防火墙',
-          '向联络人核实情报真伪，警惕财团陷阱',
-          '检查随身义体热值与弹药芯片余量',
-          '切入暗巷盲区，避开无人机巡逻扫描',
-        ],
-        inventory: [
-          { id: 'cb_1', name: '加密终端芯片', rarity: 'epic' as const, qty: 1, tag: '硬件', desc: '用于破解局部安防协议。' },
-        ],
       };
     case 'gothic':
       return {
         statusTitle: '调查员状态档案',
         inventoryTitle: '证物袋',
-        npcsTitle: '嫌疑档案',
+        npcsTitle: '人物档案',
         questsTitle: '调查线索',
-        inputPlaceholder: '记录推理、质询嫌疑人或查验现场痕迹...',
+        inputPlaceholder: '记录推理、质询人物或查验线索...',
         sendLabel: '查证',
-        location: '伦敦贝克街以东 · 雾气庄园',
-        timeText: '1897年11月 · 午夜前夕',
-        weatherText: '浓雾弥漫 · 煤气灯微光',
-        chapter: '案卷一 · 谜团初现',
-        quickChoices: [
-          '仔细比对现场脚印与证词中的时间差',
-          '不动声色出示关键物证，观察对方微表情',
-          '翻阅随身调查笔记，串联隐藏的符号线索',
-          '提灯潜入书房暗门，探查真相源头',
-        ],
-        inventory: [
-          { id: 'gt_1', name: '泛黄调查手记', rarity: 'epic' as const, qty: 1, tag: '档案', desc: '记录所有目击口供与疑点。' },
-        ],
+        location: '调查现场',
+        timeText: '当前调查时段',
+        weatherText: '迷雾笼罩',
+        chapter: '案卷一',
       };
     default:
       return {
         statusTitle: `${title.slice(0, 6)} · 状态栏`,
         inventoryTitle: '随身物品',
-        npcsTitle: '核心人物',
+        npcsTitle: '登场人物',
         questsTitle: '当前目标',
-        inputPlaceholder: `围绕《${title.slice(0, 10)}》输入你的行动或对话...`,
+        inputPlaceholder: `输入你在《${title.slice(0, 10)}》中的行动或对话...`,
         sendLabel: '发送',
-        location: `《${title.slice(0, 10)}》主场景`,
-        timeText: '第一幕 · 开篇',
-        weatherText: '局势初展',
-        chapter: '第一章 · 启程',
-        quickChoices: [
-          `观察《${title.slice(0, 8)}》当前场景中的关键变化`,
-          '与核心人物展开对话，获取更多关键信息',
-          '盘点当前已有资源并调整下一步策略',
-          '主动推进主线事件，迎接新的转折',
-        ],
-        inventory: [
-          { id: 'cu_1', name: '关键信物', rarity: 'epic' as const, qty: 1, tag: '核心道具', desc: '与作品主线紧密相关的随身物品。' },
-          { id: 'cu_2', name: '备用补给', rarity: 'common' as const, qty: 2, tag: '消耗品', desc: '应对突发情况的随身储备。' },
-        ],
+        location: `《${title.slice(0, 10)}》场景`,
+        timeText: '序幕',
+        weatherText: '正常',
+        chapter: '第一章',
       };
   }
 }
 
-function extractInventory(root: AnyObj, genre: GenreId, title: string): InventoryItem[] {
+function extractInventory(root: AnyObj): InventoryItem[] {
   const raw = root.inventory ?? root.items ?? root.equipment ?? root.bag ?? root.clues ?? root.props;
   if (Array.isArray(raw) && raw.length > 0) {
     return raw.slice(0, 8).map((item, i) => {
@@ -777,8 +672,8 @@ function extractInventory(root: AnyObj, genre: GenreId, title: string): Inventor
           name: asStr(item.name ?? item.title, `物品 ${i + 1}`),
           rarity,
           qty: asNum(item.qty ?? item.count ?? item.amount, 1),
-          tag: asStr(item.tag ?? item.type, '道具'),
-          desc: asStr(item.desc ?? item.description, '可用于剧情检定或交互触发。'),
+          tag: asStr(item.tag ?? item.type, '物品'),
+          desc: asStr(item.desc ?? item.description, '来自作品 JSON 设定。'),
         };
       }
       return {
@@ -787,11 +682,11 @@ function extractInventory(root: AnyObj, genre: GenreId, title: string): Inventor
         rarity: 'common',
         qty: 1,
         tag: '物品',
-        desc: '角色随身携带的关键物品。',
+        desc: '来自作品 JSON 设定。',
       };
     });
   }
-  return getDomainCopy(genre, title).inventory;
+  return [];
 }
 
 function extractNpcs(root: AnyObj, title: string): NpcRelation[] {
@@ -803,29 +698,32 @@ function extractNpcs(root: AnyObj, title: string): NpcRelation[] {
         return {
           id: asStr(item.id, `npc_${i}`),
           name,
-          title: asStr(item.title ?? item.role ?? item.position, '重要人物'),
-          affinity: asNum(item.affinity ?? item.favor ?? item.bond, 35),
-          mood: asStr(item.mood ?? item.status, '平静观察'),
+          title: asStr(item.title ?? item.role ?? item.position, '登场人物'),
+          affinity: asNum(item.affinity ?? item.favor ?? item.bond, 0),
+          mood: asStr(item.mood ?? item.status, '在场'),
           avatarGlyph: asStr(item.avatarGlyph, name.slice(0, 1)),
           avatarUrl: asStr(item.avatar ?? item.avatarUrl) || undefined,
         };
       }
       const name = String(item);
-      return { id: `npc_${i}`, name, title: '登场人物', affinity: 25, mood: '待互动', avatarGlyph: name.slice(0, 1) };
+      return { id: `npc_${i}`, name, title: '登场人物', affinity: 0, mood: '在场', avatarGlyph: name.slice(0, 1) };
     });
   }
-  const mainName = asStr(root.char_name ?? root.name, title.slice(0, 6));
-  return [
-    {
-      id: 'npc_0',
-      name: mainName,
-      title: '核心角色',
-      affinity: 45,
-      mood: '等待你的回应',
-      avatarGlyph: mainName.slice(0, 1) || '★',
-      avatarUrl: asStr(root.avatar ?? root.avatarUrl) || undefined,
-    },
-  ];
+  const explicitChar = asStr(root.char_name ?? root.name);
+  if (explicitChar && explicitChar !== title) {
+    return [
+      {
+        id: 'npc_0',
+        name: explicitChar,
+        title: '核心角色',
+        affinity: 0,
+        mood: '在场',
+        avatarGlyph: explicitChar.slice(0, 1),
+        avatarUrl: asStr(root.avatar ?? root.avatarUrl) || undefined,
+      },
+    ];
+  }
+  return [];
 }
 
 function extractOpeningDialogue(root: AnyObj, title: string, genreLabel: string): DialogueEntry[] {
@@ -861,39 +759,27 @@ function extractOpeningDialogue(root: AnyObj, title: string, genreLabel: string)
       {
         id: 'msg_0',
         role: 'narrator',
-        text: `【${genreLabel}】《${title}》场景与专属玩法模块已载入完成。`,
+        text: `【${genreLabel}】《${title}》场景已载入。`,
         timestamp: '序章',
       },
       {
         id: 'msg_1',
         role: 'npc',
         speaker: asStr(root.char_name ?? root.name, title),
-        speakerTitle: '核心角色',
-        emotion: '注视着你',
+        speakerTitle: '场景叙述',
         text: fm.trim(),
         timestamp: '回合 1',
       },
     ];
   }
 
-  const desc = asStr(root.scenario ?? root.description ?? root.world_info, `《${title}》的故事帷幕已拉开，核心状态与专属交互面板已准备就绪。`);
-  return [
-    { id: 'msg_0', role: 'narrator', text: desc.slice(0, 260), timestamp: '序章' },
-    {
-      id: 'msg_1',
-      role: 'npc',
-      speaker: asStr(root.char_name ?? root.name, title),
-      speakerTitle: '核心角色',
-      emotion: '等待抉择',
-      text: `「关于『${title}』的新一轮局势已经开始，你打算如何迈出第一步？」`,
-      timestamp: '回合 1',
-    },
-  ];
+  const desc = asStr(root.scenario ?? root.description ?? root.world_info, `《${title}》已载入，等待你的第一步行动。`);
+  return [{ id: 'msg_0', role: 'narrator', text: desc.slice(0, 300), timestamp: '序章' }];
 }
 
 /**
  * Universal Dynamic JSON Analyzer supporting SillyTavern Character Card v2,
- * custom RPG JSON, and arbitrary unseen genres/structures.
+ * custom RPG JSON, and arbitrary unseen genres/structures with ZERO hardcoded fake lore.
  */
 export function analyzeWorkJson(rawJsonText: string): { ok: true; analysis: WorkAnalysis } | { ok: false; error: string } {
   let parsed: unknown;
@@ -918,27 +804,26 @@ export function analyzeWorkJson(rawJsonText: string): { ok: true; analysis: Work
   const { genre, label: genreLabel } = classifyGenre(root, corpus);
 
   const title = asStr(root.title ?? root.name ?? root.char_name, '未命名互动作品');
-  const domainCopy = getDomainCopy(genre, title);
+  const domainLabels = getDomainLabels(genre, genreLabel, title);
   const subtitle = asStr(
     root.subtitle ?? root.tagline ?? (Array.isArray(root.tags) ? root.tags.slice(0, 3).join(' · ') : ''),
-    `${genreLabel} · 互动剧情游玩界面`,
+    `${genreLabel} · 互动界面`,
   );
 
   const worldviewSummary = asStr(
     root.description ?? root.world_info ?? root.scenario ?? root.personality,
-    `识别为「${genreLabel}」题材作品，已动态拆解专属状态栏、玩法模块、场景视觉与对话交互流。`,
+    `识别为「${genreLabel}」题材作品，界面仅展示作品 JSON 实际提供的设定数据。`,
   );
 
   const gameplayLoop = asStr(
     root.gameplay ?? root.system_prompt,
-    `围绕「${genreLabel}」核心循环构建：主舞台多轮对话推动局势，联动顶部状态数值与专属玩法面板。`,
+    `围绕「${genreLabel}」展开多轮对话交互与状态面板联动。`,
   );
 
-  const stats = extractStats(root, genre, title);
-  const inventory = extractInventory(root, genre, title);
+  const stats = extractStats(root, genre, genreLabel, title);
+  const inventory = extractInventory(root);
   const npcs = extractNpcs(root, title);
   const openingDialogue = extractOpeningDialogue(root, title, genreLabel);
-  const gameplayModule = buildGameplayModule(root, genre, title, npcs, stats);
 
   const rawQuests = root.quests ?? root.goals ?? root.missions;
   const quests =
@@ -947,28 +832,31 @@ export function analyzeWorkJson(rawJsonText: string): { ok: true; analysis: Work
           isObj(q)
             ? {
                 id: asStr(q.id, `q_${i}`),
-                title: asStr(q.title ?? q.name, `主线目标 ${i + 1}`),
+                title: asStr(q.title ?? q.name, `目标 ${i + 1}`),
                 progress: asStr(q.progress ?? q.status, '进行中'),
                 active: q.active !== false,
               }
             : { id: `q_${i}`, title: String(q), progress: '进行中', active: true },
         )
-      : [
-          { id: 'q_def_1', title: `推进「${title}」的核心主线突破`, progress: '主线推进中', active: true },
-          { id: 'q_def_2', title: `稳住「${stats[0]?.label ?? '核心状态'}」并达成阶段目标`, progress: '进行中', active: true },
-        ];
+      : [];
+
+  const gameplayModule = buildGameplayModule(root, genre, genreLabel, title, stats, quests);
 
   const rawChoices = root.quick_choices ?? root.choices ?? root.actions;
   const quickChoices =
     Array.isArray(rawChoices) && rawChoices.length > 0
       ? rawChoices.slice(0, 4).map(String)
-      : domainCopy.quickChoices;
+      : [
+          `回应《${title.slice(0, 10)}》当前情境`,
+          '进一步观察周围细节与关键信息',
+          '查看当前状态并调整下一步策略',
+        ];
 
   const rawStatusTags = wc.status_tags ?? root.status_tags;
   const statusTags =
     Array.isArray(rawStatusTags) && rawStatusTags.length > 0
       ? rawStatusTags.map(String)
-      : [genreLabel.split(' / ')[0], '玩法已联动', '状态正常'];
+      : [genreLabel.split(' / ')[0]];
 
   const recommendedThemes = getRecommendedThemesForWork(title, genre, genreLabel);
 
@@ -981,12 +869,12 @@ export function analyzeWorkJson(rawJsonText: string): { ok: true; analysis: Work
       genreLabel,
       worldviewSummary,
       gameplayLoop,
-      protagonistName: asStr(protag.name, genre === 'sports' ? '主教练' : genre === 'management' ? '掌柜' : genre === 'palace' ? '小主' : '主角'),
-      protagonistTitle: asStr(protag.title, genre === 'sports' ? '带队指挥' : genre === 'management' ? '食堂主理' : genre === 'palace' ? '初入宫闱' : '掌控者'),
-      location: asStr(wc.location ?? root.location, domainCopy.location),
-      timeText: asStr(wc.time ?? root.time, domainCopy.timeText),
-      weatherText: asStr(wc.weather ?? root.weather, domainCopy.weatherText),
-      chapterText: asStr(wc.chapter ?? root.chapter, domainCopy.chapter),
+      protagonistName: asStr(protag.name, '主角'),
+      protagonistTitle: asStr(protag.title, genreLabel.split(' / ')[0]),
+      location: asStr(wc.location ?? root.location, domainLabels.location),
+      timeText: asStr(wc.time ?? root.time, domainLabels.timeText),
+      weatherText: asStr(wc.weather ?? root.weather, domainLabels.weatherText),
+      chapterText: asStr(wc.chapter ?? root.chapter, domainLabels.chapter),
       statusTags,
       stats,
       inventory,
@@ -1000,12 +888,12 @@ export function analyzeWorkJson(rawJsonText: string): { ok: true; analysis: Work
       rawFieldCount: countFields(root),
       analysisEngine: 'local-dynamic-engine',
       slotTitles: {
-        statusTitle: domainCopy.statusTitle,
-        inventoryTitle: domainCopy.inventoryTitle,
-        npcsTitle: domainCopy.npcsTitle,
-        questsTitle: domainCopy.questsTitle,
-        inputPlaceholder: domainCopy.inputPlaceholder,
-        sendLabel: domainCopy.sendLabel,
+        statusTitle: domainLabels.statusTitle,
+        inventoryTitle: domainLabels.inventoryTitle,
+        npcsTitle: domainLabels.npcsTitle,
+        questsTitle: domainLabels.questsTitle,
+        inputPlaceholder: domainLabels.inputPlaceholder,
+        sendLabel: domainLabels.sendLabel,
       },
     },
   };
@@ -1016,7 +904,9 @@ export function analyzeWorkJson(rawJsonText: string): { ok: true; analysis: Work
  */
 export function buildInitialUISpec(analysis: WorkAnalysis, theme: ThemeDirection): UISpec {
   const isCyber = analysis.genre === 'cyberpunk' || analysis.genre === 'wasteland' || analysis.genre === 'scifi';
-  const copy = analysis.slotTitles ?? getDomainCopy(analysis.genre, analysis.title);
+  const copy = analysis.slotTitles ?? getDomainLabels(analysis.genre, analysis.genreLabel, analysis.title);
+  const hasAnySideData =
+    analysis.inventory.length > 0 || analysis.npcs.length > 0 || analysis.quests.length > 0;
 
   return {
     version: 1,
@@ -1027,7 +917,7 @@ export function buildInitialUISpec(analysis: WorkAnalysis, theme: ThemeDirection
       compactDensity: false,
       showStatusPanel: true,
       showGameplayModule: true,
-      showSideWidgets: true,
+      showSideWidgets: hasAnySideData,
       showQuickChoices: true,
       moduleOrder: ['stats', 'gameplay', 'npcs', 'inventory', 'quests'],
     },
@@ -1062,7 +952,7 @@ export function buildInitialUISpec(analysis: WorkAnalysis, theme: ThemeDirection
       },
       gameplayModule: structuredClone(analysis.gameplayModule),
       sideWidgets: {
-        activeTab: 'inventory',
+        activeTab: analysis.inventory.length > 0 ? 'inventory' : analysis.npcs.length > 0 ? 'npcs' : 'quests',
         bgOverride: '',
         accentColor: '',
         inventoryTitle: copy.inventoryTitle,

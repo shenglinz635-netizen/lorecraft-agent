@@ -197,6 +197,7 @@ export interface WorkAnalysis {
   recommendedThemeIds: string[];
   rawFieldCount: number;
   analysisEngine: 'local-dynamic-engine' | 'llm-design-engine';
+  validationWarnings?: string[];
   slotTitles?: {
     statusTitle: string;
     inventoryTitle: string;
@@ -320,6 +321,9 @@ export interface PatchAudit {
   slotHashesAfter: Record<SlotKey, string>;
   operations: PatchOperation[];
   explanation: string;
+  needsClarification?: boolean;
+  validationWarnings?: string[];
+  skippedConflicts?: string[];
 }
 
 export interface HistoryNode {

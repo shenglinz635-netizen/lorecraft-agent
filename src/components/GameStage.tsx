@@ -644,6 +644,11 @@ export function GameStage({
 
       {slots.sideWidgets.activeTab === 'inventory' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+          {slots.sideWidgets.inventory.length === 0 && (
+            <div style={{ fontSize: 11.5, color: p.textMuted, padding: '8px 4px' }}>
+              作品 JSON 暂未定义物品栏数据。
+            </div>
+          )}
           {slots.sideWidgets.inventory.map((item) => (
             <div
               key={item.id}
@@ -691,6 +696,11 @@ export function GameStage({
 
       {slots.sideWidgets.activeTab === 'npcs' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+          {slots.sideWidgets.npcs.length === 0 && (
+            <div style={{ fontSize: 11.5, color: p.textMuted, padding: '8px 4px' }}>
+              作品 JSON 暂未定义人物关系数据。
+            </div>
+          )}
           {slots.sideWidgets.npcs.map((npc) => {
             const pct = Math.max(0, Math.min(100, Math.round((npc.affinity + 100) / 2)));
             const barColor = npc.affinity >= 40 ? p.success : npc.affinity < 0 ? p.danger : sideAccent;
@@ -740,6 +750,11 @@ export function GameStage({
 
       {slots.sideWidgets.activeTab === 'quests' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+          {slots.sideWidgets.quests.length === 0 && (
+            <div style={{ fontSize: 11.5, color: p.textMuted, padding: '8px 4px' }}>
+              作品 JSON 暂未定义目标/任务数据。
+            </div>
+          )}
           {slots.sideWidgets.quests.map((q) => (
             <div
               key={q.id}
